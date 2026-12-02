@@ -23,7 +23,6 @@ public class AdminProductVariantRequest {
     @Min(value = 0, message = "Value must be a valid number greater than or equal to 0.")
     private BigDecimal price;
 
-    @NotNull(message = "This field is required.")
     @Min(value = 0, message = "Value must be a valid number greater than or equal to 0.")
     private Long stock;
 

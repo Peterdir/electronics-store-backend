@@ -1,13 +1,16 @@
 package com.ecommerce.backend.modules.product.service;
 
 import com.ecommerce.backend.common.exception.BadRequestException;
+import com.ecommerce.backend.common.exception.DuplicateResourceException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
+import com.ecommerce.backend.modules.product.dto.request.AdminProductVariantRequest;
 import com.ecommerce.backend.modules.product.dto.response.*;
 import com.ecommerce.backend.modules.product.entity.Product;
 import com.ecommerce.backend.modules.product.entity.ProductVariant;
 import com.ecommerce.backend.modules.product.enums.ProductStatus;
 import com.ecommerce.backend.modules.product.mapper.ProductMapper;
 import com.ecommerce.backend.modules.product.repository.ProductRepository;
+import com.ecommerce.backend.modules.product.repository.ProductVariantRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -18,12 +21,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.time.Instant;
 
 import com.ecommerce.backend.modules.product.dto.request.AdminProductRequest;
+import com.ecommerce.backend.modules.product.dto.request.AdminProductVariantRequest;
 import com.ecommerce.backend.modules.product.entity.ProductImage;
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
 import com.ecommerce.backend.modules.category.repository.CategoryRepository;
@@ -39,6 +46,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class ProductServiceImpl implements ProductService {
 
     private final ProductRepository productRepository;
+    private final ProductVariantRepository productVariantRepository;
     private final ProductMapper productMapper;
     private final CategoryRepository categoryRepository;
     private final BrandRepository brandRepository;
@@ -70,23 +78,10 @@ public class ProductServiceImpl implements ProductService {
                 .build();
 
         if (request.getVariants() != null && !request.getVariants().isEmpty()) {
+            Set<String> seenSkus = new HashSet<>();
             List<ProductVariant> variants = request.getVariants().stream().map(vReq -> {
-                ProductVariant variant = ProductVariant.builder()
-                        .sku(vReq.getSku())
-                        .price(vReq.getPrice())
-                        .attributes(vReq.getAttributes())
-                        .status(ProductStatus.ACTIVE)
-                        .product(product)
-                        .build();
-
-                Inventory inventory = Inventory.builder()
-                        .quantity(vReq.getStock())
-                        .updatedAt(now)
-                        .productVariant(variant)
-                        .build();
-
-                variant.setInventory(inventory);
-                return variant;
+                String sku = validateVariantRequest(vReq, seenSkus);
+                return buildNewVariant(product, sku, vReq, now);
             }).toList();
 
             product.setVariants(variants);
@@ -128,7 +123,6 @@ public class ProductServiceImpl implements ProductService {
 
         Instant now = Instant.now();
         boolean productChanged = false;
-        boolean inventoryChanged = false;
 
         if (!Objects.equals(product.getName(), request.getName())) {
             product.setName(request.getName());
@@ -161,12 +155,17 @@ public class ProductServiceImpl implements ProductService {
         }
 
         if (request.getVariants() != null) {
+            Set<String> seenSkus = new HashSet<>();
             for (var vReq : request.getVariants()) {
+                String sku = validateVariantRequest(vReq, seenSkus);
                 var existingVariantOpt = product.getVariants().stream()
-                        .filter(v -> vReq.getSku() != null && vReq.getSku().equals(v.getSku()))
+                        .filter(v -> v.getSku() != null && sku.equals(v.getSku()))
                         .findFirst();
 
                 if (existingVariantOpt.isPresent()) {
+                    if (vReq.getStock() != null) {
+                        throw new BadRequestException("Stock of existing variant cannot be updated via product update; use inventory adjustment instead: " + sku);
+                    }
                     var variant = existingVariantOpt.get();
                     if (!isBigDecimalEqual(variant.getPrice(), vReq.getPrice())) {
                         variant.setPrice(vReq.getPrice());
@@ -176,27 +175,13 @@ public class ProductServiceImpl implements ProductService {
                         variant.setAttributes(vReq.getAttributes());
                         productChanged = true;
                     }
-                    if (variant.getInventory() != null
-                            && !Objects.equals(variant.getInventory().getQuantity(), vReq.getStock())) {
-                        variant.getInventory().setQuantity(vReq.getStock());
-                        variant.getInventory().setUpdatedAt(now);
-                        inventoryChanged = true;
-                    }
                 } else {
-                    ProductVariant newVariant = ProductVariant.builder()
-                            .sku(vReq.getSku())
-                            .price(vReq.getPrice())
-                            .attributes(vReq.getAttributes())
-                            .status(ProductStatus.ACTIVE)
-                            .product(product)
-                            .build();
-                    Inventory inventory = Inventory.builder()
-                            .quantity(vReq.getStock())
-                            .updatedAt(now)
-                            .productVariant(newVariant)
-                            .build();
-                    newVariant.setInventory(inventory);
-                    product.getVariants().add(newVariant);
+                    boolean existsInProduct = product.getVariants().stream()
+                            .anyMatch(v -> v.getSku() != null && v.getSku().equalsIgnoreCase(sku));
+                    if (existsInProduct) {
+                        throw new DuplicateResourceException("SKU already exists: " + sku);
+                    }
+                    product.getVariants().add(buildNewVariant(product, sku, vReq, now));
                     productChanged = true;
                 }
             }
@@ -204,9 +189,6 @@ public class ProductServiceImpl implements ProductService {
 
         if (productChanged) {
             product.setUpdatedAt(now);
-        }
-
-        if (productChanged || inventoryChanged) {
             productRepository.save(product);
         }
     }
@@ -484,6 +466,46 @@ public class ProductServiceImpl implements ProductService {
         variant.setStatus(status);
         product.setUpdatedAt(Instant.now());
         productRepository.save(product);
+    }
+
+    private ProductVariant buildNewVariant(Product product, String sku, AdminProductVariantRequest vReq, Instant now) {
+        if (vReq.getStock() == null) {
+            throw new BadRequestException("Initial stock is required for new variant: " + sku);
+        }
+        if (productVariantRepository.existsBySkuIgnoreCase(sku)) {
+            throw new DuplicateResourceException("SKU already exists: " + sku);
+        }
+        ProductVariant variant = ProductVariant.builder()
+                .sku(sku)
+                .price(vReq.getPrice())
+                .attributes(vReq.getAttributes())
+                .status(ProductStatus.ACTIVE)
+                .product(product)
+                .build();
+        Inventory inventory = Inventory.builder()
+                .quantity(vReq.getStock())
+                .updatedAt(now)
+                .productVariant(variant)
+                .build();
+        variant.setInventory(inventory);
+        return variant;
+    }
+
+    private String validateVariantRequest(AdminProductVariantRequest vReq, Set<String> seenSkus) {
+        String sku = vReq.getSku() != null ? vReq.getSku().trim() : "";
+        if (sku.isEmpty()) {
+            throw new BadRequestException("Variant SKU is required.");
+        }
+        if (!seenSkus.add(sku.toLowerCase(Locale.ROOT))) {
+            throw new BadRequestException("Duplicate SKU in request: " + sku);
+        }
+        if (vReq.getPrice() == null || vReq.getPrice().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BadRequestException("Variant price must be greater than or equal to 0.");
+        }
+        if (vReq.getStock() != null && vReq.getStock() < 0) {
+            throw new BadRequestException("Variant stock must be greater than or equal to 0.");
+        }
+        return sku;
     }
 
     private boolean isBigDecimalEqual(BigDecimal left, BigDecimal right) {

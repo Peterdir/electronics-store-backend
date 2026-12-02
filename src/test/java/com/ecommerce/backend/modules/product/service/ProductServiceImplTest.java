@@ -1,6 +1,7 @@
 package com.ecommerce.backend.modules.product.service;
 
 import com.ecommerce.backend.common.exception.BadRequestException;
+import com.ecommerce.backend.common.exception.DuplicateResourceException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.common.service.FileStorageService;
 import com.ecommerce.backend.modules.brand.entity.Brand;
@@ -17,6 +18,7 @@ import com.ecommerce.backend.modules.product.entity.ProductVariant;
 import com.ecommerce.backend.modules.product.enums.ProductStatus;
 import com.ecommerce.backend.modules.product.mapper.ProductMapper;
 import com.ecommerce.backend.modules.product.repository.ProductRepository;
+import com.ecommerce.backend.modules.product.repository.ProductVariantRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -49,6 +51,9 @@ class ProductServiceImplTest {
 
     @Mock
     private ProductRepository productRepository;
+
+    @Mock
+    private ProductVariantRepository productVariantRepository;
 
     @Mock
     private ProductMapper productMapper;
@@ -207,7 +212,7 @@ class ProductServiceImplTest {
     class UpdateProductTests {
 
         @Test
-        @DisplayName("TC-PROD-05 [Positive]: Update Product basic info and existing variant")
+        @DisplayName("TC-PROD-05 [Positive]: Update Product basic info and existing variant without stock")
         void updateProduct_Success_UpdateExistingVariant() {
             ProductVariant existingVariant = ProductVariant.builder()
                     .sku("SKU-01")
@@ -225,7 +230,7 @@ class ProductServiceImplTest {
             AdminProductVariantRequest variantReq = new AdminProductVariantRequest();
             variantReq.setSku("SKU-01");
             variantReq.setPrice(new BigDecimal("120"));
-            variantReq.setStock(25L);
+            variantReq.setStock(null);
             request.setVariants(List.of(variantReq));
 
             when(productRepository.findById(100L)).thenReturn(Optional.of(testProduct));
@@ -236,7 +241,7 @@ class ProductServiceImplTest {
 
             assertEquals("Updated iPhone", testProduct.getName());
             assertEquals(new BigDecimal("120"), existingVariant.getPrice());
-            assertEquals(25L, existingVariant.getInventory().getQuantity());
+            assertEquals(10L, existingVariant.getInventory().getQuantity());
             assertThat(testProduct.getUpdatedAt()).isAfter(INITIAL_UPDATED_AT);
             verify(productRepository, times(1)).save(testProduct);
         }
@@ -293,7 +298,7 @@ class ProductServiceImplTest {
             AdminProductVariantRequest variantReq = new AdminProductVariantRequest();
             variantReq.setSku("SKU-01");
             variantReq.setPrice(new BigDecimal("100.00"));
-            variantReq.setStock(10L);
+            variantReq.setStock(null);
             variantReq.setAttributes(null);
             request.setVariants(List.of(variantReq));
 
@@ -309,8 +314,8 @@ class ProductServiceImplTest {
         }
 
         @Test
-        @DisplayName("TC-PROD-06C [Positive]: Only variant stock changed updates inventory.updatedAt without changing product.updatedAt")
-        void updateProduct_OnlyStockChanged_UpdatesInventoryOnly() {
+        @DisplayName("TC-PROD-06C [Negative]: Reject setting stock on existing variant during product update")
+        void updateProduct_ExistingVariantWithStock_ThrowsBadRequest() {
             Inventory inventory = Inventory.builder()
                     .quantity(10L)
                     .updatedAt(INITIAL_UPDATED_AT)
@@ -340,12 +345,12 @@ class ProductServiceImplTest {
             when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
             when(brandRepository.findById(1L)).thenReturn(Optional.of(testBrand));
 
-            productService.updateProduct(100L, request);
+            assertThrows(BadRequestException.class, () -> productService.updateProduct(100L, request));
 
-            assertEquals(25L, inventory.getQuantity());
-            assertThat(inventory.getUpdatedAt()).isAfter(INITIAL_UPDATED_AT);
+            assertEquals(10L, inventory.getQuantity());
+            assertEquals(INITIAL_UPDATED_AT, inventory.getUpdatedAt());
             assertEquals(INITIAL_UPDATED_AT, testProduct.getUpdatedAt());
-            verify(productRepository, times(1)).save(testProduct);
+            verify(productRepository, never()).save(any());
         }
 
         @Test
@@ -372,7 +377,7 @@ class ProductServiceImplTest {
             AdminProductVariantRequest variantReq = new AdminProductVariantRequest();
             variantReq.setSku("SKU-01");
             variantReq.setPrice(new BigDecimal("120"));
-            variantReq.setStock(10L);
+            variantReq.setStock(null);
             variantReq.setAttributes(Map.of("color", "White"));
             request.setVariants(List.of(variantReq));
 
@@ -384,9 +389,165 @@ class ProductServiceImplTest {
 
             assertEquals(new BigDecimal("120"), existingVariant.getPrice());
             assertEquals(Map.of("color", "White"), existingVariant.getAttributes());
+            assertEquals(10L, inventory.getQuantity());
             assertThat(testProduct.getUpdatedAt()).isAfter(INITIAL_UPDATED_AT);
             assertEquals(INITIAL_UPDATED_AT, inventory.getUpdatedAt());
             verify(productRepository, times(1)).save(testProduct);
+        }
+
+        @Test
+        @DisplayName("TC-PROD-06E [Positive]: Omitting stock for existing variant preserves current inventory while updating price and attributes")
+        void updateProduct_ExistingVariantWithoutStock_PreservesInventoryAndUpdatesPriceAndAttributes() {
+            Inventory inventory = Inventory.builder()
+                    .quantity(25L)
+                    .updatedAt(INITIAL_UPDATED_AT)
+                    .build();
+            ProductVariant existingVariant = ProductVariant.builder()
+                    .sku("SKU-01")
+                    .price(new BigDecimal("100"))
+                    .attributes(Map.of("color", "Black"))
+                    .inventory(inventory)
+                    .build();
+            testProduct.getVariants().add(existingVariant);
+
+            AdminProductRequest request = new AdminProductRequest();
+            request.setName("iPhone 15");
+            request.setBasePrice(new BigDecimal("999"));
+            request.setCategoryId(1L);
+            request.setBrandId(1L);
+
+            AdminProductVariantRequest variantReq = new AdminProductVariantRequest();
+            variantReq.setSku("SKU-01");
+            variantReq.setPrice(new BigDecimal("120"));
+            variantReq.setStock(null);
+            variantReq.setAttributes(Map.of("color", "White"));
+            request.setVariants(List.of(variantReq));
+
+            when(productRepository.findById(100L)).thenReturn(Optional.of(testProduct));
+            when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
+            when(brandRepository.findById(1L)).thenReturn(Optional.of(testBrand));
+
+            productService.updateProduct(100L, request);
+
+            assertEquals(new BigDecimal("120"), existingVariant.getPrice());
+            assertEquals(Map.of("color", "White"), existingVariant.getAttributes());
+            assertEquals(25L, inventory.getQuantity());
+            assertEquals(INITIAL_UPDATED_AT, inventory.getUpdatedAt());
+            assertThat(testProduct.getUpdatedAt()).isAfter(INITIAL_UPDATED_AT);
+            verify(productRepository, times(1)).save(testProduct);
+        }
+
+        @Test
+        @DisplayName("TC-PROD-06F [Boundary]: Omitting stock for existing variant without price or attribute changes does not save")
+        void updateProduct_ExistingVariantWithoutStockNoChange_DoesNotSave() {
+            Inventory inventory = Inventory.builder()
+                    .quantity(25L)
+                    .updatedAt(INITIAL_UPDATED_AT)
+                    .build();
+            ProductVariant existingVariant = ProductVariant.builder()
+                    .sku("SKU-01")
+                    .price(new BigDecimal("100"))
+                    .attributes(Map.of("color", "Black"))
+                    .inventory(inventory)
+                    .build();
+            testProduct.getVariants().add(existingVariant);
+
+            AdminProductRequest request = new AdminProductRequest();
+            request.setName("iPhone 15");
+            request.setBasePrice(new BigDecimal("999"));
+            request.setCategoryId(1L);
+            request.setBrandId(1L);
+
+            AdminProductVariantRequest variantReq = new AdminProductVariantRequest();
+            variantReq.setSku("SKU-01");
+            variantReq.setPrice(new BigDecimal("100.00"));
+            variantReq.setStock(null);
+            variantReq.setAttributes(Map.of("color", "Black"));
+            request.setVariants(List.of(variantReq));
+
+            when(productRepository.findById(100L)).thenReturn(Optional.of(testProduct));
+            when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
+            when(brandRepository.findById(1L)).thenReturn(Optional.of(testBrand));
+
+            productService.updateProduct(100L, request);
+
+            assertEquals(25L, inventory.getQuantity());
+            assertEquals(INITIAL_UPDATED_AT, inventory.getUpdatedAt());
+            assertEquals(INITIAL_UPDATED_AT, testProduct.getUpdatedAt());
+            verify(productRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("TC-PROD-06G [Negative]: Adding new variant without initial stock throws BadRequestException")
+        void updateProduct_NewVariantWithoutStock_ThrowsBadRequest() {
+            AdminProductRequest request = new AdminProductRequest();
+            request.setName("iPhone 15");
+            request.setBasePrice(new BigDecimal("999"));
+            request.setCategoryId(1L);
+            request.setBrandId(1L);
+
+            AdminProductVariantRequest newVariantReq = new AdminProductVariantRequest();
+            newVariantReq.setSku("SKU-NEW");
+            newVariantReq.setPrice(new BigDecimal("150"));
+            newVariantReq.setStock(null);
+            request.setVariants(List.of(newVariantReq));
+
+            when(productRepository.findById(100L)).thenReturn(Optional.of(testProduct));
+            when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
+            when(brandRepository.findById(1L)).thenReturn(Optional.of(testBrand));
+
+            assertThrows(BadRequestException.class, () -> productService.updateProduct(100L, request));
+            verify(productRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("TC-PROD-06H [Negative]: Duplicate SKU in request or database throws exception without saving")
+        void updateProduct_DuplicateSkuInRequestOrDatabase_ThrowsException() {
+            AdminProductRequest dupReq = new AdminProductRequest();
+            dupReq.setName("iPhone 15");
+            dupReq.setBasePrice(new BigDecimal("999"));
+            dupReq.setCategoryId(1L);
+            dupReq.setBrandId(1L);
+
+            AdminProductVariantRequest first = new AdminProductVariantRequest("SKU-A", new BigDecimal("100"), 5L, null);
+            AdminProductVariantRequest second = new AdminProductVariantRequest(" sku-a ", new BigDecimal("120"), 6L, null);
+            dupReq.setVariants(List.of(first, second));
+
+            when(productRepository.findById(100L)).thenReturn(Optional.of(testProduct));
+            when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
+            when(brandRepository.findById(1L)).thenReturn(Optional.of(testBrand));
+
+            assertThrows(BadRequestException.class, () -> productService.updateProduct(100L, dupReq));
+
+            AdminProductRequest dbDupReq = new AdminProductRequest();
+            dbDupReq.setName("iPhone 15");
+            dbDupReq.setBasePrice(new BigDecimal("999"));
+            dbDupReq.setCategoryId(1L);
+            dbDupReq.setBrandId(1L);
+            dbDupReq.setVariants(List.of(new AdminProductVariantRequest("SKU-TAKEN", new BigDecimal("100"), 5L, null)));
+
+            when(productVariantRepository.existsBySkuIgnoreCase("SKU-TAKEN")).thenReturn(true);
+
+            assertThrows(DuplicateResourceException.class, () -> productService.updateProduct(100L, dbDupReq));
+            verify(productRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("TC-PROD-06I [Negative]: Blank SKU throws BadRequestException without saving")
+        void updateProduct_BlankSku_ThrowsBadRequest() {
+            AdminProductRequest request = new AdminProductRequest();
+            request.setName("iPhone 15");
+            request.setBasePrice(new BigDecimal("999"));
+            request.setCategoryId(1L);
+            request.setBrandId(1L);
+            request.setVariants(List.of(new AdminProductVariantRequest("   ", new BigDecimal("100"), 5L, null)));
+
+            when(productRepository.findById(100L)).thenReturn(Optional.of(testProduct));
+            when(categoryRepository.findById(1L)).thenReturn(Optional.of(testCategory));
+            when(brandRepository.findById(1L)).thenReturn(Optional.of(testBrand));
+
+            assertThrows(BadRequestException.class, () -> productService.updateProduct(100L, request));
+            verify(productRepository, never()).save(any());
         }
 
         @Test
