@@ -40,7 +40,7 @@ public class InventoryServiceImpl implements InventoryService {
     @Override
     @Transactional
     public InventoryResponse adjustStock(Long id, AdjustStockRequest request) {
-        Inventory inventory = inventoryRepository.findById(id)
+        Inventory inventory = inventoryRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Inventory not found with id: " + id));
 
         Long currentStock = inventory.getQuantity() != null ? inventory.getQuantity() : 0L;

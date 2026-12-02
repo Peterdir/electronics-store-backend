@@ -28,6 +28,10 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long> {
     Optional<Inventory> findByProductVariantId(Long productVariantId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Inventory i WHERE i.id = :id")
+    Optional<Inventory> findByIdForUpdate(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT i FROM Inventory i WHERE i.productVariant.id = :productVariantId")
     Optional<Inventory> findByProductVariantIdForUpdate(@Param("productVariantId") Long productVariantId);
 

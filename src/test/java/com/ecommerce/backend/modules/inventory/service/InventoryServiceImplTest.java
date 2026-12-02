@@ -127,13 +127,15 @@ class InventoryServiceImplTest {
         @DisplayName("TC-INV-04 [Positive]: Adjust stock ADD action increases quantity")
         void adjustStock_Add_Success() {
             adjustRequest.setAction(InventoryAction.ADD);
-            when(inventoryRepository.findById(1L)).thenReturn(Optional.of(mockInventory));
+            when(inventoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(mockInventory));
             when(inventoryRepository.save(any(Inventory.class))).thenReturn(mockInventory);
             when(inventoryMapper.toResponse(any(Inventory.class))).thenReturn(mockResponse);
 
             InventoryResponse response = inventoryService.adjustStock(1L, adjustRequest);
 
             assertEquals(60L, mockInventory.getQuantity());
+            verify(inventoryRepository, times(1)).findByIdForUpdate(1L);
+            verify(inventoryRepository, never()).findById(anyLong());
             verify(inventoryRepository, times(1)).save(mockInventory);
 
             ArgumentCaptor<InventoryHistory> historyCaptor = ArgumentCaptor.forClass(InventoryHistory.class);
@@ -149,7 +151,7 @@ class InventoryServiceImplTest {
         @DisplayName("TC-INV-05 [Positive]: Adjust stock DEDUCT action decreases quantity")
         void adjustStock_Deduct_Success() {
             adjustRequest.setAction(InventoryAction.DEDUCT);
-            when(inventoryRepository.findById(1L)).thenReturn(Optional.of(mockInventory));
+            when(inventoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(mockInventory));
             when(inventoryRepository.save(any(Inventory.class))).thenReturn(mockInventory);
             when(inventoryMapper.toResponse(any(Inventory.class))).thenReturn(mockResponse);
 
@@ -166,7 +168,7 @@ class InventoryServiceImplTest {
             adjustRequest.setAction(InventoryAction.ADD);
             adjustRequest.setQuantity(15L);
 
-            when(inventoryRepository.findById(1L)).thenReturn(Optional.of(mockInventory));
+            when(inventoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(mockInventory));
             when(inventoryRepository.save(any(Inventory.class))).thenReturn(mockInventory);
             when(inventoryMapper.toResponse(any(Inventory.class))).thenReturn(mockResponse);
 
@@ -181,7 +183,7 @@ class InventoryServiceImplTest {
             adjustRequest.setAction(InventoryAction.DEDUCT);
             adjustRequest.setQuantity(100L); // 100 > 50
 
-            when(inventoryRepository.findById(1L)).thenReturn(Optional.of(mockInventory));
+            when(inventoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(mockInventory));
 
             BadRequestException ex = assertThrows(BadRequestException.class, () ->
                     inventoryService.adjustStock(1L, adjustRequest)
@@ -195,7 +197,7 @@ class InventoryServiceImplTest {
         @Test
         @DisplayName("TC-INV-08 [Negative]: Throw ResourceNotFoundException when inventory ID does not exist")
         void adjustStock_NotFound_ThrowsResourceNotFoundException() {
-            when(inventoryRepository.findById(999L)).thenReturn(Optional.empty());
+            when(inventoryRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
 
             assertThrows(ResourceNotFoundException.class, () ->
                     inventoryService.adjustStock(999L, adjustRequest)
@@ -208,7 +210,7 @@ class InventoryServiceImplTest {
         @DisplayName("TC-INV-09 [Negative/Boundary]: Throw BadRequestException when inventory action is invalid or null")
         void adjustStock_InvalidAction_ThrowsBadRequestException() {
             adjustRequest.setAction(null);
-            when(inventoryRepository.findById(1L)).thenReturn(Optional.of(mockInventory));
+            when(inventoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(mockInventory));
 
             assertThrows(BadRequestException.class, () ->
                     inventoryService.adjustStock(1L, adjustRequest)
