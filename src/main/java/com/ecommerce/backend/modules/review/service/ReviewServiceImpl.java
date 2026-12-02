@@ -20,6 +20,10 @@ import com.ecommerce.backend.modules.review.dto.request.UpdateReviewRequest;
 import com.ecommerce.backend.modules.review.dto.response.AdminReviewResponse;
 import com.ecommerce.backend.modules.review.dto.response.PendingReviewResponse;
 import com.ecommerce.backend.modules.review.dto.response.ReviewResponse;
+import com.ecommerce.backend.modules.review.dto.response.PublicReviewResponse;
+import com.ecommerce.backend.modules.review.dto.response.ProductReviewsResponse;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import com.ecommerce.backend.modules.review.entity.Review;
 import com.ecommerce.backend.modules.review.repository.ReviewRepository;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +51,29 @@ public class ReviewServiceImpl implements ReviewService {
     private final OrderItemRepository orderItemRepository;
 
     private static final List<String> BLACKLIST_WORDS = Arrays.asList("chửi_thề", "cấm", "http://", "https://");
+
+    @Override
+    @Transactional(readOnly = true)
+    public ProductReviewsResponse getProductReviews(Long productId, int page, int size) {
+        if (page < 0 || size < 1 || size > 50) {
+            throw new BadRequestException("Page must be non-negative and size must be between 1 and 50.");
+        }
+
+        productRepository.findActiveProductById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
+
+        var pageable = PageRequest.of(page, size, Sort.by(
+                Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
+        Page<Review> reviews = reviewRepository.findPublicByProductId(productId, pageable);
+
+        var content = reviews.map(review -> new PublicReviewResponse(
+                review.getId(), review.getRating(), review.getReviewText(),
+                review.getImageUrl(), review.getCreatedAt(), review.getAdminReply())).getContent();
+        Double average = reviewRepository.getAverageRatingByProductId(productId);
+        return new ProductReviewsResponse(content,
+                new ProductReviewsResponse.PageMetadata(page, size, reviews.getTotalElements(), reviews.getTotalPages()),
+                average == null ? 0.0 : average);
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -238,6 +265,7 @@ public class ReviewServiceImpl implements ReviewService {
 
         review.setHidden(!review.isHidden());
         reviewRepository.save(review);
+        updateProductAverageRating(review.getProduct().getId());
     }
 
     @Override

@@ -26,12 +26,18 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     @EntityGraph(attributePaths = {"product", "product.productImages", "productVariant"})
     List<Review> findByUserIdAndIsDeletedFalseOrderByCreatedAtDesc(Long userId);
 
+    @Query("""
+        SELECT r FROM Review r
+        WHERE r.product.id = :productId AND r.isHidden = false AND r.isDeleted = false
+    """)
+    Page<Review> findPublicByProductId(@Param("productId") Long productId, Pageable pageable);
+
     // Kiểm tra User đã Review Product chưa
     boolean existsByUserIdAndOrderItemIdAndIsDeletedFalse(Long userId, Long orderItemId);
 
     @Query("SELECT AVG(r.rating) " +
             "FROM Review r " +
-            "WHERE r.product.id = :productId AND r.isDeleted = false")
+            "WHERE r.product.id = :productId AND r.isDeleted = false AND r.isHidden = false")
     Double getAverageRatingByProductId(@Param("productId") Long productId);
 
     @EntityGraph(attributePaths = {"user", "product"})

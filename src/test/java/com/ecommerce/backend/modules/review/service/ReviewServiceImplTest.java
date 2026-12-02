@@ -481,7 +481,7 @@ class ReviewServiceImplTest {
         @Test
         @DisplayName("Should toggle review visibility and reject missing or deleted reviews")
         void toggleReviewVisibility_SuccessAndFailures() {
-            Review active = Review.builder().id(20L).isHidden(false).isDeleted(false).build();
+            Review active = Review.builder().id(20L).product(product).isHidden(false).isDeleted(false).build();
             when(reviews.findById(20L)).thenReturn(Optional.of(active));
 
             service.toggleReviewVisibility(20L);
