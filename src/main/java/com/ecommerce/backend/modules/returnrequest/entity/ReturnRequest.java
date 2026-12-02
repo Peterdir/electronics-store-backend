@@ -45,7 +45,8 @@ public class ReturnRequest {
 
     @ElementCollection
     @CollectionTable(name = "return_request_images", joinColumns = @JoinColumn(name = "return_request_id"))
-    @Column(name = "image_url")
+    @OrderColumn(name = "display_order")
+    @Column(name = "image_url", nullable = false, length = 500)
     @Builder.Default
     private List<String> imageUrls = new ArrayList<>();
 
