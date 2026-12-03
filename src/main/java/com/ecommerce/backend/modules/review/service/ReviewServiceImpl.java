@@ -67,8 +67,9 @@ public class ReviewServiceImpl implements ReviewService {
         Page<Review> reviews = reviewRepository.findPublicByProductId(productId, pageable);
 
         var content = reviews.map(review -> new PublicReviewResponse(
-                review.getId(), review.getRating(), review.getReviewText(),
-                review.getImageUrl(), review.getCreatedAt(), review.getAdminReply())).getContent();
+                review.getId(), resolvePublicCustomerName(review), review.getRating(),
+                review.getReviewText(), review.getImageUrl(), review.getCreatedAt(),
+                review.getAdminReply())).getContent();
         Double average = reviewRepository.getAverageRatingByProductId(productId);
         return new ProductReviewsResponse(content,
                 new ProductReviewsResponse.PageMetadata(page, size, reviews.getTotalElements(), reviews.getTotalPages()),
@@ -280,6 +281,36 @@ public class ReviewServiceImpl implements ReviewService {
 
         review.setAdminReply(request.getReplyText());
         reviewRepository.save(review);
+    }
+
+    private String resolvePublicCustomerName(Review review) {
+        User user = review.getUser();
+        if (user != null && user.getFullName() != null && !user.getFullName().isBlank()) {
+            return user.getFullName().trim();
+        }
+
+        OrderItem orderItem = review.getOrderItem();
+        if (orderItem != null && orderItem.getOrder() != null) {
+            String recipientName = orderItem.getOrder().getRecipientName();
+            if (recipientName != null && !recipientName.isBlank()) {
+                return recipientName.trim();
+            }
+        }
+
+        if (user != null && user.getEmail() != null) {
+            int atIndex = user.getEmail().indexOf('@');
+            if (atIndex > 0) {
+                String local = user.getEmail().substring(0, atIndex).trim();
+                if (!local.isEmpty()) {
+                    if (local.length() <= 2) {
+                        return local.charAt(0) + "***";
+                    }
+                    return local.substring(0, Math.min(3, local.length() - 1)) + "***";
+                }
+            }
+        }
+
+        return null;
     }
 
     private void validateReviewContent(String text) {

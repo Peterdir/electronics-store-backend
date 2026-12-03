@@ -26,6 +26,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     @EntityGraph(attributePaths = {"product", "product.productImages", "productVariant"})
     List<Review> findByUserIdAndIsDeletedFalseOrderByCreatedAtDesc(Long userId);
 
+    @EntityGraph(attributePaths = {"user", "orderItem", "orderItem.order"})
     @Query("""
         SELECT r FROM Review r
         WHERE r.product.id = :productId AND r.isHidden = false AND r.isDeleted = false
