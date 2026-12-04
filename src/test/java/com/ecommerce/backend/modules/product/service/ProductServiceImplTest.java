@@ -850,14 +850,14 @@ class ProductServiceImplTest {
         @DisplayName("TC-PROD-22 [Positive]: Return suggestions when keyword is provided")
         void getSearchSuggestions_WithKeyword_ReturnsSuggestions() {
             SuggestionResponse suggestion = new SuggestionResponse();
-            when(productRepository.findTop5ByNameContaining("phone")).thenReturn(List.of(testProduct));
+            when(productRepository.findTop5ByNameContainingIgnoreCaseAndStatus("phone", ProductStatus.ACTIVE)).thenReturn(List.of(testProduct));
             when(productMapper.toSuggestionResponse(testProduct)).thenReturn(suggestion);
 
             List<SuggestionResponse> result = productService.getSearchSuggestions("  phone  ");
 
             assertNotNull(result);
             assertEquals(1, result.size());
-            verify(productRepository, times(1)).findTop5ByNameContaining("phone");
+            verify(productRepository, times(1)).findTop5ByNameContainingIgnoreCaseAndStatus("phone", ProductStatus.ACTIVE);
         }
 
         @Test
@@ -865,7 +865,7 @@ class ProductServiceImplTest {
         void getSearchSuggestions_EmptyKeyword_ReturnsEmptyList() {
             assertTrue(productService.getSearchSuggestions("   ").isEmpty());
             assertTrue(productService.getSearchSuggestions(null).isEmpty());
-            verify(productRepository, never()).findTop5ByNameContaining(anyString());
+            verify(productRepository, never()).findTop5ByNameContainingIgnoreCaseAndStatus(anyString(), any());
         }
     }
 
