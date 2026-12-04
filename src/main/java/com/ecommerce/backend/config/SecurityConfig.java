@@ -51,6 +51,7 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/coupon-offers").permitAll()
                         .requestMatchers("/api/products/**").permitAll()
                         .requestMatchers("/api/categories/**").permitAll()
                         .requestMatchers("/api/brands/**").permitAll()
@@ -79,7 +80,8 @@ public class SecurityConfig {
                                              || path.startsWith("/api/categories")
                                              || path.startsWith("/api/brands")
                                              || path.startsWith("/api/inventory")
-                                             || path.startsWith("/api/policies"))) {
+                                             || path.startsWith("/api/policies")
+                                             || path.equals("/api/coupon-offers"))) {
                                          return null;
                                      }
                                     DefaultBearerTokenResolver resolver =

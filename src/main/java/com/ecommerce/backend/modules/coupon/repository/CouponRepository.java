@@ -1,7 +1,9 @@
 package com.ecommerce.backend.modules.coupon.repository;
 
 import com.ecommerce.backend.modules.coupon.entity.Coupon;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +15,10 @@ public interface CouponRepository extends JpaRepository<Coupon, Long> {
     Boolean existsByCode(String code);
 
     Optional<Coupon> findByCode(String code);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Coupon c WHERE c.id = :id")
+    Optional<Coupon> findByIdForUpdate(@Param("id") Long id);
 
     @Modifying
     @Query("""
