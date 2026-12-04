@@ -314,7 +314,7 @@ public class ProductServiceImpl implements ProductService {
             return List.of();
         }
 
-        List<Product> topProducts = productRepository.findTop5ByNameContaining(searchKeyword);
+        List<Product> topProducts = productRepository.findTop5ByNameContainingIgnoreCaseAndStatus(searchKeyword, ProductStatus.ACTIVE);
         return topProducts.stream()
                 .map(productMapper::toSuggestionResponse)
                 .toList();

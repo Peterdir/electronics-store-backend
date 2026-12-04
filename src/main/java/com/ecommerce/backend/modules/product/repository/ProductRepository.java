@@ -31,7 +31,7 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
     @EntityGraph(attributePaths = {"category", "brand", "variants", "variants.inventory"})
     Optional<Product> findByIdAndStatus(Long productId, ProductStatus status);
 
-    List<Product> findTop5ByNameContaining(String keyword);
+    List<Product> findTop5ByNameContainingIgnoreCaseAndStatus(String keyword, ProductStatus status);
 
     List<Product> findAllByIdIn(List<Long> productIds);
 
