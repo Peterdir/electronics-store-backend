@@ -12,7 +12,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.Arrays;
 
 @Slf4j
 @Service
@@ -78,6 +77,24 @@ public class MailService {
         sendSafely(message, "order-cancellation");
     }
 
+    public void sendGuestOrderEmail(String toEmail, String subject, String body) {
+        if (brevoApiKey != null && !brevoApiKey.isBlank()) {
+            if (!sendViaBrevo(toEmail, subject, body, "guest-order")) {
+                throw new IllegalStateException("Guest order email delivery failed");
+            }
+            return;
+        }
+        if (mailUsername == null || mailUsername.isBlank()) {
+            throw new IllegalStateException("Email delivery is not configured");
+        }
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom(fromAddress);
+        message.setTo(toEmail);
+        message.setSubject(subject);
+        message.setText(body);
+        mailSender.send(message);
+    }
+
     private void sendSafely(SimpleMailMessage message, String context) {
         String[] recipients = message.getTo();
         String toEmail = (recipients != null && recipients.length > 0) ? recipients[0] : null;
@@ -88,19 +105,17 @@ public class MailService {
         }
 
         if (mailUsername == null || mailUsername.isBlank()) {
-            log.warn("SMTP not configured; skipping {} email to {}. Content: {}",
-                    context, Arrays.toString(recipients), message.getText());
+            log.warn("SMTP not configured; skipping {} email", context);
             return;
         }
         try {
             mailSender.send(message);
         } catch (Exception ex) {
-            log.warn("Failed to send {} email to {}: {}. Content: {}",
-                    context, Arrays.toString(recipients), ex.getMessage(), message.getText());
+            log.warn("Failed to send {} email", context);
         }
     }
 
-    private void sendViaBrevo(String toEmail, String subject, String textContent, String context) {
+    private boolean sendViaBrevo(String toEmail, String subject, String textContent, String context) {
         try {
             String body = "{\"sender\":{\"email\":" + jsonEscape(fromAddress) + ",\"name\":\"Ecommerce Store\"},"
                     + "\"to\":[{\"email\":" + jsonEscape(toEmail) + "}],"
@@ -118,17 +133,17 @@ public class MailService {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 log.info("Sent {} email via Brevo to {}", context, toEmail);
+                return true;
             } else {
-                log.warn("Brevo returned {} for {} email to {}: {}. Content: {}",
-                        response.statusCode(), context, toEmail, response.body(), textContent);
+                log.warn("Brevo returned {} for {} email", response.statusCode(), context);
             }
         } catch (Exception ex) {
             if (ex instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            log.warn("Failed to send {} email via Brevo to {}: {}. Content: {}",
-                    context, toEmail, ex.getMessage(), textContent);
+            log.warn("Failed to send {} email via Brevo", context);
         }
+        return false;
     }
 
     private static String jsonEscape(String value) {

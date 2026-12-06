@@ -59,6 +59,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final CartRepository cartRepository;
     private final CouponRepository couponRepository;
     private final OrderRepository orderRepository;
+    private final OrderNotificationService orderNotificationService;
 
     private static final BigDecimal STANDARD_SHIPPING_FEE = new BigDecimal("30000");
     private static final BigDecimal EXPRESS_SHIPPING_FEE = new BigDecimal("55000");
@@ -123,6 +124,9 @@ public class CheckoutServiceImpl implements CheckoutService {
     @Override
     @Transactional
     public CheckoutResponse placeGuestOrder(CheckoutRequest request) {
+        if (!StringUtils.hasText(request.getContactEmail())) {
+            throw new BadRequestException("Vui lòng nhập email để nhận và theo dõi đơn hàng.");
+        }
 
         if (request.getDirectItems() == null || request.getDirectItems().isEmpty()) {
             throw new BadRequestException("Your cart is empty.");
@@ -161,6 +165,7 @@ public class CheckoutServiceImpl implements CheckoutService {
 
         increaseCouponUsage(couponResult.coupon());
 
+        orderNotificationService.enqueueGuestUpdate(savedOrder);
         return buildResponse(savedOrder, request.getPaymentMethod(), true);
     }
 

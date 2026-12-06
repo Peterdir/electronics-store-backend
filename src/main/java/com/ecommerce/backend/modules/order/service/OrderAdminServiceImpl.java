@@ -35,6 +35,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
     private final InventoryRepository inventoryRepository;
     private final InventoryHistoryRepository inventoryHistoryRepository;
     private final MailService mailService;
+    private final OrderNotificationService orderNotificationService;
 
     @Override
     @Transactional(readOnly = true)
@@ -55,7 +56,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
     @Transactional
     public OrderDetailAdminResponse updateOrderStatus(Long orderId, UpdateOrderStatusRequest request) {
 
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("This order no longer exists or its status has been changed. Data is being updated."));
 
         OrderStatus currentStatus = order.getOrderStatus();
@@ -80,6 +81,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
 
         order.setOrderStatus(newStatus);
         Order updatedOrder = orderRepository.save(order);
+        orderNotificationService.enqueueGuestUpdate(updatedOrder);
 
         if (isCancelled && order.getUser() != null && order.getUser().getEmail() != null) {
             mailService.sendOrderCancellationEmail(
@@ -104,7 +106,13 @@ public class OrderAdminServiceImpl implements OrderAdminService {
     @Override
     @Transactional
     public OrderDetailAdminResponse cancelOrder(Long orderId, CancelOrderRequest request) {
-        Order order = orderRepository.findById(orderId)
+        return cancelOrder(orderId, request, "Admin");
+    }
+
+    @Override
+    @Transactional
+    public OrderDetailAdminResponse cancelOrder(Long orderId, CancelOrderRequest request, String actor) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("This order no longer exists or its status has been changed. Data is being updated."));
 
         switch (order.getOrderStatus()) {
@@ -119,7 +127,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
 
         boolean isPaid = order.getPaymentStatus() == PaymentStatus.PAID;
 
-        restoreInventory(order, request.getReason());
+        restoreInventory(order, request.getReason(), actor);
         order.setOrderStatus(OrderStatus.CANCELLED);
 
         if (isPaid) {
@@ -129,6 +137,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
         order.setCancelReason(request.getReason());
         order.setCancelledAt(Instant.now());
         Order updatedOrder = orderRepository.save(order);
+        orderNotificationService.enqueueGuestUpdate(updatedOrder);
 
         if (order.getUser() != null && order.getUser().getEmail() != null) {
             mailService.sendOrderCancellationEmail(
@@ -148,6 +157,10 @@ public class OrderAdminServiceImpl implements OrderAdminService {
     }
 
     private void restoreInventory(Order order, String reason) {
+        restoreInventory(order, reason, "Admin");
+    }
+
+    private void restoreInventory(Order order, String reason, String actor) {
         if (order.getItems() == null) return;
 
         for (OrderItem item : order.getItems()) {
@@ -155,7 +168,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
                 ProductVariant productVariant = item.getProductVariant();
 
                 if (productVariant != null && productVariant.getId() != null) {
-                    inventoryRepository.findByProductVariantId(productVariant.getId())
+                    inventoryRepository.findByProductVariantIdForUpdate(productVariant.getId())
                             .ifPresent(inventory -> {
                                long currentQuantity = inventory.getQuantity() != null ? inventory.getQuantity() : 0L;
 
@@ -170,7 +183,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
                                         .quantityChanged((long) item.getQuantity())
                                         .finalStock(newQuantity)
                                         .reason("Restocked from cancelled order #" + order.getId() + ": " + reason)
-                                        .performedBy("Admin")
+                                        .performedBy(actor)
                                         .createdAt(Instant.now())
                                         .build();
 
@@ -185,7 +198,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
         return OrderListAdminResponse.builder()
                 .id(order.getId())
                 .customerName(order.getUser() != null ? order.getUser().getFullName() : order.getRecipientName())
-                .customerEmail(order.getUser() != null ? order.getUser().getEmail() : null)
+                .customerEmail(order.getUser() != null ? order.getUser().getEmail() : order.getContactEmail())
                 .totalPrice(order.getTotalPrice())
                 .orderDate(order.getCreatedAt())
                 .paymentStatus(order.getPaymentStatus())
@@ -210,7 +223,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
                 .id(order.getId())
                 .userId(order.getUser() != null ? order.getUser().getId() : null)
                 .customerName(order.getUser() != null ? order.getUser().getFullName() : null)
-                .customerEmail(order.getUser() != null ? order.getUser().getEmail() : null)
+                .customerEmail(order.getUser() != null ? order.getUser().getEmail() : order.getContactEmail())
                 .recipientName(order.getRecipientName())
                 .recipientPhone(order.getRecipientPhone())
                 .shippingAddress(order.getShippingAddress())

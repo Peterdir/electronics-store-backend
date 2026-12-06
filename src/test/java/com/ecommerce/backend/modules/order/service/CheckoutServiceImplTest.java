@@ -91,6 +91,9 @@ class CheckoutServiceImplTest {
     @Mock
     private OrderRepository orderRepository;
 
+    @Mock
+    private OrderNotificationService orderNotificationService;
+
     @InjectMocks
     private CheckoutServiceImpl checkoutService;
 
@@ -417,7 +420,7 @@ class CheckoutServiceImplTest {
     class GuestCheckoutTests {
 
         @Test
-        @DisplayName("Should place guest order successfully with blank contactEmail converted to null")
+        @DisplayName("Should place guest order with contact email and enqueue confirmation")
         void placeGuestOrder_ValidRequest_Success() {
             CheckoutRequest request = CheckoutRequest.builder()
                     .recipientName("Khach Hang")
@@ -425,7 +428,7 @@ class CheckoutServiceImplTest {
                     .shippingAddress("100 Cach Mang Thang 8")
                     .shippingMethod("EXPRESS")
                     .paymentMethod(PaymentMethod.VNPAY)
-                    .contactEmail("   ")
+                    .contactEmail(" guest@example.com ")
                     .directItems(List.of(CheckoutItem.builder().productVariantId(1001L).quantity(2).build()))
                     .build();
 
@@ -443,7 +446,8 @@ class CheckoutServiceImplTest {
             ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
             verify(orderRepository).save(orderCaptor.capture());
             assertNull(orderCaptor.getValue().getUser());
-            assertNull(orderCaptor.getValue().getContactEmail());
+            assertEquals("guest@example.com", orderCaptor.getValue().getContactEmail());
+            verify(orderNotificationService).enqueueGuestUpdate(orderCaptor.getValue());
 
             ArgumentCaptor<InventoryHistory> historyCaptor = ArgumentCaptor.forClass(InventoryHistory.class);
             verify(inventoryHistoryRepository).save(historyCaptor.capture());
@@ -465,6 +469,7 @@ class CheckoutServiceImplTest {
         @DisplayName("Should reject guest order when addressId is provided")
         void placeGuestOrder_WithAddressId_ThrowsAccessDenied() {
             CheckoutRequest request = CheckoutRequest.builder()
+                    .contactEmail("guest@example.com")
                     .addressId(10L)
                     .recipientName("Khach Hang")
                     .recipientPhone("0988777666")
@@ -475,6 +480,14 @@ class CheckoutServiceImplTest {
                     .build();
 
             assertThrows(AccessDeniedException.class, () -> checkoutService.placeGuestOrder(request));
+        }
+
+        @Test
+        void placeGuestOrder_MissingEmail_RejectsBeforeWriting() {
+            CheckoutRequest request = manualCodRequest();
+            request.setContactEmail("  ");
+            assertThrows(BadRequestException.class, () -> checkoutService.placeGuestOrder(request));
+            verifyNoInteractions(orderNotificationService, orderRepository);
         }
     }
 

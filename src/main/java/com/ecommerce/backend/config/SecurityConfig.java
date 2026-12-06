@@ -65,6 +65,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/**").permitAll()
 
                         .requestMatchers("/api/orders/checkout").permitAll()
+                        .requestMatchers("/api/guest-orders/**").permitAll()
 
                         .requestMatchers("/api/payments/vnpay/**").permitAll()
 
@@ -73,7 +74,7 @@ public class SecurityConfig {
                         oauth2 -> oauth2
                                 .bearerTokenResolver(request -> {
                                      String path = request.getRequestURI();
-                                     if (path.startsWith("/api/auth/") || path.startsWith("/swagger-ui") || path.startsWith("/v3/api-docs") || path.startsWith("/uploads/")) {
+                                     if (path.startsWith("/api/guest-orders/") || path.startsWith("/api/auth/") || path.startsWith("/swagger-ui") || path.startsWith("/v3/api-docs") || path.startsWith("/uploads/")) {
                                          return null;
                                      }
                                      if ("GET".equalsIgnoreCase(request.getMethod()) && (path.startsWith("/api/products")

@@ -24,6 +24,9 @@ import java.util.Optional;
 @Repository
 public interface OrderRepository extends JpaRepository<Order, Long> {
 
+    @Query("select count(o) > 0 from Order o where o.id = :id and o.user is null and lower(trim(o.contactEmail)) = lower(:email)")
+    boolean existsGuestOrderForEmail(@Param("id") Long id, @Param("email") String email);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM Order o WHERE o.id = :id")
     Optional<Order> findByIdForUpdate(@Param("id") Long id);

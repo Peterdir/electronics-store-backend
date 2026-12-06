@@ -27,14 +27,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class ReviewControllerTest {
 
-    private final ReviewService service = mock(ReviewService.class);
+    private final ReviewService reviewService = mock(ReviewService.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none").subject("7").build();
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
-        mvc = MockMvcBuilders.standaloneSetup(new ReviewController(service))
+        mvc = MockMvcBuilders.standaloneSetup(new ReviewController(reviewService))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -48,7 +48,7 @@ class ReviewControllerTest {
     @Test
     void bindsMultipartPutToUpdateRequestAndImage() throws Exception {
         var image = new MockMultipartFile("image", "replacement.png", "image/png", new byte[]{1});
-        when(service.updateReview(eq(7L), eq(11L), any(), eq(image)))
+        when(reviewService.updateReview(eq(7L), eq(11L), any(), eq(image)))
                 .thenReturn(ReviewResponse.builder().rating(4.0).build());
 
         mvc.perform(multipart(HttpMethod.PUT, "/api/reviews/{reviewId}", 11)
@@ -57,7 +57,7 @@ class ReviewControllerTest {
                         .param("reviewText", "Updated review"))
                 .andExpect(status().isOk());
 
-        verify(service).updateReview(eq(7L), eq(11L),
+        verify(reviewService).updateReview(eq(7L), eq(11L),
                 argThat(request -> Double.valueOf(4.0).equals(request.getRating())
                         && "Updated review".equals(request.getReviewText())),
                 eq(image));
@@ -71,6 +71,6 @@ class ReviewControllerTest {
                         .param("rating", "4"))
                 .andExpect(status().isBadRequest());
 
-        verifyNoInteractions(service);
+        verifyNoInteractions(reviewService);
     }
 }

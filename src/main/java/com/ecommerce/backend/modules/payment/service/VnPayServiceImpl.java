@@ -33,6 +33,7 @@ public class VnPayServiceImpl implements VnPayService{
     private final VnPayConfig vnPayConfig;
     private final OrderRepository orderRepository;
     private final TransactionLogRepository transactionLogRepository;
+    private final com.ecommerce.backend.modules.order.service.OrderNotificationService orderNotificationService;
 
     @Override
     public String createPaymentUrl(Long orderId, HttpServletRequest request) {
@@ -294,6 +295,7 @@ public class VnPayServiceImpl implements VnPayService{
         if (success) {
             order.setPaymentStatus(PaymentStatus.PAID);
             orderRepository.save(order);
+            orderNotificationService.enqueueGuestUpdate(order);
         }
     }
 

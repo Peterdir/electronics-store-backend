@@ -58,6 +58,9 @@ class OrderAdminServiceImplTest {
     @Mock
     private MailService mailService;
 
+    @Mock
+    private OrderNotificationService orderNotificationService;
+
     @InjectMocks
     private OrderAdminServiceImpl orderAdminService;
 
@@ -162,7 +165,7 @@ class OrderAdminServiceImplTest {
         @Test
         @DisplayName("Valid transition updates status successfully")
         void updateOrderStatus_Valid_Success() {
-            when(orderRepository.findById(401L)).thenReturn(Optional.of(order));
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
@@ -180,7 +183,7 @@ class OrderAdminServiceImplTest {
         @Test
         @DisplayName("Invalid transition throws BadRequestException")
         void updateOrderStatus_Invalid_ThrowsBadRequest() {
-            when(orderRepository.findById(401L)).thenReturn(Optional.of(order));
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
 
             UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
                     .newStatus(OrderStatus.DELIVERED) // Cannot jump from PENDING to DELIVERED
@@ -192,8 +195,8 @@ class OrderAdminServiceImplTest {
         @Test
         @DisplayName("Transition to CANCELLED restores stock, sends mail, and sets cancel message")
         void updateOrderStatus_ToCancelled_RestoresStock() {
-            when(orderRepository.findById(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantId(101L)).thenReturn(Optional.of(inventory));
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
@@ -219,8 +222,8 @@ class OrderAdminServiceImplTest {
         @DisplayName("Transition to CANCELLED for paid order sets PENDING_REFUND and refund message")
         void updateOrderStatus_ToCancelled_PaidOrder_SetsPendingRefund() {
             order.setPaymentStatus(PaymentStatus.PAID);
-            when(orderRepository.findById(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantId(101L)).thenReturn(Optional.of(inventory));
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
@@ -251,8 +254,8 @@ class OrderAdminServiceImplTest {
         @DisplayName("Cancel order success restores inventory and sets reason")
         void cancelOrder_Success() {
             order.setPaymentStatus(PaymentStatus.UNPAID);
-            when(orderRepository.findById(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantId(101L)).thenReturn(Optional.of(inventory));
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             CancelOrderRequest request = CancelOrderRequest.builder()
@@ -279,8 +282,8 @@ class OrderAdminServiceImplTest {
         @DisplayName("Cancel paid order sets PENDING_REFUND and refund message")
         void cancelOrder_PaidOrder_SetsPendingRefund() {
             order.setPaymentStatus(PaymentStatus.PAID);
-            when(orderRepository.findById(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantId(101L)).thenReturn(Optional.of(inventory));
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             CancelOrderRequest request = CancelOrderRequest.builder()
@@ -304,7 +307,7 @@ class OrderAdminServiceImplTest {
         @DisplayName("Cancel shipped order throws BadRequestException and does not send mail")
         void cancelOrder_Shipped_ThrowsException() {
             order.setOrderStatus(OrderStatus.SHIPPED);
-            when(orderRepository.findById(401L)).thenReturn(Optional.of(order));
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
 
             CancelOrderRequest request = CancelOrderRequest.builder()
                     .reason("Late delivery")
@@ -321,8 +324,8 @@ class OrderAdminServiceImplTest {
         @DisplayName("Cancel order with no user email does not invoke mailService")
         void cancelOrder_NoUserEmail_DoesNotSendEmail() {
             order.setUser(null);
-            when(orderRepository.findById(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantId(101L)).thenReturn(Optional.of(inventory));
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             CancelOrderRequest request = CancelOrderRequest.builder()

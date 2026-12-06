@@ -55,6 +55,9 @@ class VnPayServiceImplTest {
     @Mock
     private TransactionLogRepository transactionLogRepository;
 
+    @Mock
+    private com.ecommerce.backend.modules.order.service.OrderNotificationService orderNotificationService;
+
     private VnPayConfig vnPayConfig;
     private VnPayServiceImpl vnPayService;
     private Order unpaidOrder;
@@ -67,7 +70,7 @@ class VnPayServiceImplTest {
         vnPayConfig.setPayUrl(PAY_URL);
         vnPayConfig.setReturnUrl(RETURN_URL);
 
-        vnPayService = new VnPayServiceImpl(vnPayConfig, orderRepository, transactionLogRepository);
+        vnPayService = new VnPayServiceImpl(vnPayConfig, orderRepository, transactionLogRepository, orderNotificationService);
 
         unpaidOrder = Order.builder()
                 .id(12345L)
