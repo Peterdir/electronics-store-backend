@@ -15,6 +15,7 @@ import com.ecommerce.backend.modules.order.dto.response.OrderListAdminResponse;
 import com.ecommerce.backend.modules.order.entity.Order;
 import com.ecommerce.backend.modules.order.entity.OrderItem;
 import com.ecommerce.backend.modules.order.enums.OrderStatus;
+import com.ecommerce.backend.modules.order.enums.PaymentMethod;
 import com.ecommerce.backend.modules.order.enums.PaymentStatus;
 import com.ecommerce.backend.modules.order.repository.OrderRepository;
 import com.ecommerce.backend.modules.product.entity.ProductVariant;
@@ -67,6 +68,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
         }
 
         boolean isCancelled = newStatus == OrderStatus.CANCELLED;
+        boolean isDelivered = newStatus == OrderStatus.DELIVERED;
         boolean isPaid = order.getPaymentStatus() == PaymentStatus.PAID;
 
         if (isCancelled) {
@@ -76,6 +78,18 @@ public class OrderAdminServiceImpl implements OrderAdminService {
 
             if (isPaid) {
                 order.setPaymentStatus(PaymentStatus.PENDING_REFUND);
+            }
+        }
+
+        if (isDelivered) {
+            if (order.getPaymentMethod() == PaymentMethod.COD && order.getPaymentStatus() == PaymentStatus.UNPAID) {
+                order.setPaymentStatus(PaymentStatus.PAID);
+            }
+
+            if (order.getPaymentStatus() != PaymentStatus.PAID) {
+                throw new BadRequestException(
+                        "Cannot mark an order as delivered before payment is completed."
+                );
             }
         }
 

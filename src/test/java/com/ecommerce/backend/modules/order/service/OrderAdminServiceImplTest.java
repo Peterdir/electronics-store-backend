@@ -24,6 +24,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -190,6 +192,119 @@ class OrderAdminServiceImplTest {
                     .build();
 
             assertThrows(BadRequestException.class, () -> orderAdminService.updateOrderStatus(401L, request));
+        }
+
+        @ParameterizedTest(name = "{0} with {1} can be delivered and is paid")
+        @CsvSource({"COD, UNPAID", "COD, PAID", "VNPAY, PAID"})
+        @DisplayName("Delivery records COD collection and preserves confirmed payments")
+        void updateOrderStatus_ToDelivered_ValidPayment_Success(
+                PaymentMethod paymentMethod, PaymentStatus paymentStatus) {
+            order.setOrderStatus(OrderStatus.SHIPPED);
+            order.setPaymentMethod(paymentMethod);
+            order.setPaymentStatus(paymentStatus);
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
+                Order savedOrder = invocation.getArgument(0);
+                assertEquals(OrderStatus.DELIVERED, savedOrder.getOrderStatus());
+                assertEquals(PaymentStatus.PAID, savedOrder.getPaymentStatus());
+                return savedOrder;
+            });
+
+            UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
+                    .newStatus(OrderStatus.DELIVERED)
+                    .build();
+
+            OrderDetailAdminResponse response = orderAdminService.updateOrderStatus(401L, request);
+
+            assertEquals(OrderStatus.DELIVERED, response.getOrderStatus());
+            assertEquals(PaymentStatus.PAID, response.getPaymentStatus());
+            assertEquals(paymentMethod, response.getPaymentMethod());
+            verify(orderRepository).save(order);
+            verify(orderNotificationService).enqueueGuestUpdate(order);
+            verifyNoInteractions(inventoryRepository, inventoryHistoryRepository, mailService);
+        }
+
+        @ParameterizedTest(name = "{0} with {1} cannot be delivered")
+        @CsvSource({
+                "VNPAY, UNPAID",
+                "COD, PENDING_REFUND",
+                "COD, REFUNDED",
+                "VNPAY, PENDING_REFUND",
+                "VNPAY, REFUNDED"
+        })
+        @DisplayName("Delivery rejects unpaid VNPay and refund states without side effects")
+        void updateOrderStatus_ToDelivered_InvalidPayment_ThrowsBadRequest(
+                PaymentMethod paymentMethod, PaymentStatus paymentStatus) {
+            order.setOrderStatus(OrderStatus.SHIPPED);
+            order.setPaymentMethod(paymentMethod);
+            order.setPaymentStatus(paymentStatus);
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+
+            UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
+                    .newStatus(OrderStatus.DELIVERED)
+                    .build();
+
+            assertThrows(BadRequestException.class,
+                    () -> orderAdminService.updateOrderStatus(401L, request));
+
+            assertEquals(OrderStatus.SHIPPED, order.getOrderStatus());
+            assertEquals(paymentStatus, order.getPaymentStatus());
+            verify(orderRepository, never()).save(any(Order.class));
+            verifyNoInteractions(orderNotificationService, inventoryRepository,
+                    inventoryHistoryRepository, mailService);
+        }
+
+        @ParameterizedTest(name = "{0} to {1} preserves COD payment {2}")
+        @CsvSource({
+                "PENDING, PROCESSING, UNPAID",
+                "PROCESSING, SHIPPED, UNPAID",
+                "PENDING, PROCESSING, PAID",
+                "PROCESSING, SHIPPED, PAID"
+        })
+        @DisplayName("Fulfillment before delivery does not change COD payment status")
+        void updateOrderStatus_BeforeDelivery_PreservesPayment(
+                OrderStatus currentStatus, OrderStatus newStatus, PaymentStatus paymentStatus) {
+            order.setOrderStatus(currentStatus);
+            order.setPaymentStatus(paymentStatus);
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+            UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
+                    .newStatus(newStatus)
+                    .build();
+
+            OrderDetailAdminResponse response = orderAdminService.updateOrderStatus(401L, request);
+
+            assertEquals(newStatus, response.getOrderStatus());
+            assertEquals(paymentStatus, response.getPaymentStatus());
+            assertEquals(paymentStatus, order.getPaymentStatus());
+            verify(orderRepository).save(order);
+            verify(orderNotificationService).enqueueGuestUpdate(order);
+            verifyNoInteractions(inventoryRepository, inventoryHistoryRepository, mailService);
+        }
+
+        @Test
+        @DisplayName("Guest COD delivery records payment and queues the guest update")
+        void updateOrderStatus_ToDelivered_GuestCod_Success() {
+            order.setUser(null);
+            order.setContactEmail("guest@example.com");
+            order.setOrderStatus(OrderStatus.SHIPPED);
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+            UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
+                    .newStatus(OrderStatus.DELIVERED)
+                    .build();
+
+            OrderDetailAdminResponse response = orderAdminService.updateOrderStatus(401L, request);
+
+            assertEquals(OrderStatus.DELIVERED, response.getOrderStatus());
+            assertEquals(PaymentStatus.PAID, response.getPaymentStatus());
+            assertNull(response.getUserId());
+            assertEquals("guest@example.com", response.getCustomerEmail());
+            verify(orderRepository).save(order);
+            verify(orderNotificationService).enqueueGuestUpdate(order);
+            verifyNoInteractions(mailService);
         }
 
         @Test
