@@ -2,6 +2,7 @@ package com.ecommerce.backend.modules.inventory.service;
 
 import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
+import com.ecommerce.backend.config.CacheNames;
 import com.ecommerce.backend.modules.inventory.dto.request.AdjustStockRequest;
 import com.ecommerce.backend.modules.inventory.dto.response.InventoryHistoryResponse;
 import com.ecommerce.backend.modules.inventory.dto.response.InventoryResponse;
@@ -12,6 +13,7 @@ import com.ecommerce.backend.modules.inventory.mapper.InventoryMapper;
 import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
 import com.ecommerce.backend.modules.inventory.repository.InventoryRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +40,7 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     @Override
+    @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     @Transactional
     public InventoryResponse adjustStock(Long id, AdjustStockRequest request) {
         Inventory inventory = inventoryRepository.findByIdForUpdate(id)

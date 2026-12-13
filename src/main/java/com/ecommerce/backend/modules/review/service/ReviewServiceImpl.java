@@ -3,6 +3,7 @@ package com.ecommerce.backend.modules.review.service;
 import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.DuplicateResourceException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
+import com.ecommerce.backend.config.CacheNames;
 import com.ecommerce.backend.modules.auth.entity.User;
 import com.ecommerce.backend.modules.order.entity.Order;
 import com.ecommerce.backend.modules.order.entity.OrderItem;
@@ -30,6 +31,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +57,12 @@ public class ReviewServiceImpl implements ReviewService {
     private static final List<String> BLACKLIST_WORDS = Arrays.asList("chửi_thề", "cấm", "http://", "https://");
 
     @Override
+    @Cacheable(
+            value = CacheNames.PRODUCT_REVIEWS,
+            key = "T(java.util.Arrays).asList(#productId, #page, #size)",
+            condition = "#page >= 0 && #size >= 1 && #size <= 50",
+            sync = true
+    )
     @Transactional(readOnly = true)
     public ProductReviewsResponse getProductReviews(Long productId, int page, int size) {
         if (page < 0 || size < 1 || size > 50) {
@@ -105,6 +115,11 @@ public class ReviewServiceImpl implements ReviewService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCT_REVIEWS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true)
+    })
     @Transactional
     public ReviewResponse createReview(Long userId, ReviewRequest request, MultipartFile image) {
         validateReviewContent(request.getReviewText());
@@ -172,6 +187,11 @@ public class ReviewServiceImpl implements ReviewService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCT_REVIEWS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true)
+    })
     @Transactional
     public ReviewResponse updateReview(Long userId, Long reviewId, UpdateReviewRequest request,
                                        MultipartFile image) {
@@ -217,6 +237,11 @@ public class ReviewServiceImpl implements ReviewService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCT_REVIEWS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true)
+    })
     @Transactional
     public void deleteReview(Long userId, Long reviewId) {
         Review review = getOwnedActiveReviewForUpdate(userId, reviewId);
@@ -255,6 +280,11 @@ public class ReviewServiceImpl implements ReviewService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCT_REVIEWS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true)
+    })
     @Transactional
     public void toggleReviewVisibility(Long reviewId) {
         Review review = reviewRepository.findById(reviewId)
@@ -270,6 +300,7 @@ public class ReviewServiceImpl implements ReviewService {
     }
 
     @Override
+    @CacheEvict(value = CacheNames.PRODUCT_REVIEWS, allEntries = true)
     @Transactional
     public void replyToReview(Long reviewId, ReviewReplyRequest request) {
         Review review = reviewRepository.findById(reviewId)

@@ -2,6 +2,7 @@ package com.ecommerce.backend.modules.order.service;
 
 import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
+import com.ecommerce.backend.config.CacheNames;
 import com.ecommerce.backend.modules.address.entity.Address;
 import com.ecommerce.backend.modules.address.repository.AddressRepository;
 import com.ecommerce.backend.modules.auth.entity.User;
@@ -31,6 +32,7 @@ import com.ecommerce.backend.modules.product.entity.ProductVariant;
 import com.ecommerce.backend.modules.product.enums.ProductStatus;
 import com.ecommerce.backend.modules.product.repository.ProductVariantRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,6 +67,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     private static final BigDecimal EXPRESS_SHIPPING_FEE = new BigDecimal("55000");
 
     @Override
+    @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     @Transactional
     public CheckoutResponse placeOrder(Long userId, CheckoutRequest request) {
 
@@ -122,6 +125,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     }
 
     @Override
+    @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     @Transactional
     public CheckoutResponse placeGuestOrder(CheckoutRequest request) {
         if (!StringUtils.hasText(request.getContactEmail())) {

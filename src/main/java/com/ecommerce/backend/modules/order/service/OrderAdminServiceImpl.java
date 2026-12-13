@@ -3,6 +3,7 @@ package com.ecommerce.backend.modules.order.service;
 import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.common.service.MailService;
+import com.ecommerce.backend.config.CacheNames;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.enums.InventoryAction;
 import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
@@ -21,6 +22,7 @@ import com.ecommerce.backend.modules.order.repository.OrderRepository;
 import com.ecommerce.backend.modules.product.entity.ProductVariant;
 import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -54,6 +56,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
     }
 
     @Override
+    @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     @Transactional
     public OrderDetailAdminResponse updateOrderStatus(Long orderId, UpdateOrderStatusRequest request) {
 
@@ -118,12 +121,14 @@ public class OrderAdminServiceImpl implements OrderAdminService {
     }
 
     @Override
+    @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     @Transactional
     public OrderDetailAdminResponse cancelOrder(Long orderId, CancelOrderRequest request) {
         return cancelOrder(orderId, request, "Admin");
     }
 
     @Override
+    @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     @Transactional
     public OrderDetailAdminResponse cancelOrder(Long orderId, CancelOrderRequest request, String actor) {
         Order order = orderRepository.findByIdForUpdate(orderId)

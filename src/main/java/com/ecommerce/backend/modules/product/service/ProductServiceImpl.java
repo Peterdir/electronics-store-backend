@@ -3,6 +3,7 @@ package com.ecommerce.backend.modules.product.service;
 import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.DuplicateResourceException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
+import com.ecommerce.backend.config.CacheNames;
 import com.ecommerce.backend.modules.product.dto.request.AdminProductVariantRequest;
 import com.ecommerce.backend.modules.product.dto.response.*;
 import com.ecommerce.backend.modules.product.entity.Product;
@@ -16,6 +17,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,6 +57,13 @@ public class ProductServiceImpl implements ProductService {
     private final FileStorageService fileStorageService;
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_SUGGESTIONS, allEntries = true),
+            @CacheEvict(value = CacheNames.CATEGORIES, allEntries = true),
+            @CacheEvict(value = CacheNames.BRANDS, allEntries = true)
+    })
     @Transactional
     public void createProduct(AdminProductRequest request, List<MultipartFile> images) {
         Category category = categoryRepository.findById(request.getCategoryId())
@@ -107,6 +118,13 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_SUGGESTIONS, allEntries = true),
+            @CacheEvict(value = CacheNames.CATEGORIES, allEntries = true),
+            @CacheEvict(value = CacheNames.BRANDS, allEntries = true)
+    })
     @Transactional
     public void updateProduct(Long id, AdminProductRequest request) {
         Product product = productRepository.findById(id)
@@ -194,6 +212,13 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_SUGGESTIONS, allEntries = true),
+            @CacheEvict(value = CacheNames.CATEGORIES, allEntries = true),
+            @CacheEvict(value = CacheNames.BRANDS, allEntries = true)
+    })
     @Transactional
     public void changeProductStatus(Long id, ProductStatus status) {
         Product product = productRepository.findById(id)
@@ -210,6 +235,7 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Cacheable(value = CacheNames.PRODUCT_DETAILS, key = "#id", sync = true)
     @Transactional(readOnly = true)
     public ProductDetailsResponse getProductDetails(Long id) {
         Product product = productRepository.findByIdAndStatus(id, ProductStatus.ACTIVE)
@@ -251,6 +277,12 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Cacheable(
+            value = CacheNames.PRODUCTS,
+            key = "T(java.util.Arrays).asList(#keyword == null ? '' : #keyword.trim().toLowerCase(), #categoryId, #brandId, #minPrice == null ? null : #minPrice.stripTrailingZeros(), #maxPrice == null ? null : #maxPrice.stripTrailingZeros(), #pageable.pageNumber, #pageable.pageSize, #pageable.sort.toString())",
+            condition = "#keyword == null || #keyword.trim().length() <= 50",
+            sync = true
+    )
     @Transactional(readOnly = true)
     public Page<ProductResponse> searchProducts(
             String keyword,
@@ -307,6 +339,12 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Cacheable(
+            value = CacheNames.PRODUCT_SUGGESTIONS,
+            key = "#keyword.trim().toLowerCase()",
+            condition = "#keyword != null && !#keyword.trim().isEmpty() && #keyword.trim().length() <= 50",
+            sync = true
+    )
     @Transactional(readOnly = true)
     public List<SuggestionResponse> getSearchSuggestions(String keyword) {
         String searchKeyword = (keyword != null) ? keyword.trim() : "";
@@ -369,6 +407,13 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_SUGGESTIONS, allEntries = true),
+            @CacheEvict(value = CacheNames.CATEGORIES, allEntries = true),
+            @CacheEvict(value = CacheNames.BRANDS, allEntries = true)
+    })
     @Transactional
     public void addProductImages(Long productId, List<MultipartFile> images) {
         Product product = productRepository.findById(productId)
@@ -395,6 +440,13 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_SUGGESTIONS, allEntries = true),
+            @CacheEvict(value = CacheNames.CATEGORIES, allEntries = true),
+            @CacheEvict(value = CacheNames.BRANDS, allEntries = true)
+    })
     @Transactional
     public void deleteProductImage(Long productId, Long imageId) {
         Product product = productRepository.findById(productId)
@@ -416,6 +468,13 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_SUGGESTIONS, allEntries = true),
+            @CacheEvict(value = CacheNames.CATEGORIES, allEntries = true),
+            @CacheEvict(value = CacheNames.BRANDS, allEntries = true)
+    })
     @Transactional
     public void setPrimaryProductImage(Long productId, Long imageId) {
         Product product = productRepository.findById(productId)
@@ -440,12 +499,26 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_SUGGESTIONS, allEntries = true),
+            @CacheEvict(value = CacheNames.CATEGORIES, allEntries = true),
+            @CacheEvict(value = CacheNames.BRANDS, allEntries = true)
+    })
     @Transactional
     public void deleteProductVariant(Long productId, Long variantId) {
         changeProductVariantStatus(productId, variantId, ProductStatus.INACTIVE);
     }
 
     @Override
+    @Caching(evict = {
+            @CacheEvict(value = CacheNames.PRODUCTS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true),
+            @CacheEvict(value = CacheNames.PRODUCT_SUGGESTIONS, allEntries = true),
+            @CacheEvict(value = CacheNames.CATEGORIES, allEntries = true),
+            @CacheEvict(value = CacheNames.BRANDS, allEntries = true)
+    })
     @Transactional
     public void changeProductVariantStatus(Long productId, Long variantId, ProductStatus status) {
         if (status != ProductStatus.ACTIVE && status != ProductStatus.INACTIVE) {

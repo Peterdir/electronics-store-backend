@@ -5,6 +5,7 @@ import com.ecommerce.backend.common.exception.DuplicateResourceException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.common.service.FileStorageService;
 import com.ecommerce.backend.common.utils.FileValidator;
+import com.ecommerce.backend.config.CacheNames;
 import com.ecommerce.backend.modules.auth.entity.User;
 import com.ecommerce.backend.modules.auth.repository.UserRepository;
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
@@ -22,6 +23,7 @@ import com.ecommerce.backend.modules.returnrequest.enums.ReturnStatus;
 import com.ecommerce.backend.modules.returnrequest.mapper.ReturnRequestMapper;
 import com.ecommerce.backend.modules.returnrequest.repository.ReturnRequestRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -130,6 +132,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     }
 
     @Override
+    @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     public ReturnRequestResponse processReturnRequest(Long id, ReturnRequestProcessRequest request) {
         ReturnRequest returnRequest = returnRequestRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Return request not found"));
