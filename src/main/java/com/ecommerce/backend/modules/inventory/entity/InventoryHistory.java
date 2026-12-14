@@ -41,6 +41,4 @@ public class InventoryHistory {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "inventory_id")
     private Inventory inventory;
-
-    // Thiếu UserId
 }

@@ -25,6 +25,10 @@ public class Cart {
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private Long id;
 
+    private Instant createdAt;
+
+    private Instant updatedAt;
+
     @OneToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false, unique = true)
     private User user;
@@ -32,10 +36,6 @@ public class Cart {
     @OneToMany(mappedBy = "cart", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<CartItem> items = new ArrayList<>();
-
-    private Instant createdAt;
-
-    private Instant updatedAt;
 
     @PrePersist
     protected void onCreate() {

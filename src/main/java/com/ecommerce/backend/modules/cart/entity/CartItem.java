@@ -25,6 +25,13 @@ public class CartItem {
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private Long id;
 
+    @Column(nullable = false)
+    private Integer quantity;
+
+    private Instant createdAt;
+
+    private Instant updatedAt;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "cart_id", nullable = false)
     private Cart cart;
@@ -32,13 +39,6 @@ public class CartItem {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "product_variant_id", nullable = false)
     private ProductVariant productVariant;
-
-    @Column(nullable = false)
-    private Integer quantity;
-
-    private Instant createdAt;
-
-    private Instant updatedAt;
 
     @PrePersist
     protected void onCreate() {

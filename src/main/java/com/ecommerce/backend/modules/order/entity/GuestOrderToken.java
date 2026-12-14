@@ -6,10 +6,15 @@ import java.time.Instant;
 
 @Entity
 @Table(name = "guest_order_tokens", indexes = @Index(name = "idx_guest_token_expiry", columnList = "expires_at"))
-@Getter @Setter @Builder @NoArgsConstructor @AllArgsConstructor
+@Getter
+@Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class GuestOrderToken {
 
-    @Id @Column(length = 64)
+    @Id
+    @Column(length = 64)
     private String tokenHash;
 
     @Column(nullable = false)

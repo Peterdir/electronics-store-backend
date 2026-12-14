@@ -13,7 +13,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,8 +65,9 @@ public class AddressServiceImpl implements AddressService{
 
     @Override
     public MessageResponse updateAddress(Long userId, Long addressId, AddressRequest request) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Not found user."));
+        if (!userRepository.existsById(userId)) {
+            throw new ResourceNotFoundException("Not found user.");
+        }
 
         Address address = addressRepository.findById(addressId)
                 .orElseThrow(() -> new ResourceNotFoundException("Not found address."));
@@ -104,8 +104,9 @@ public class AddressServiceImpl implements AddressService{
 
     @Override
     public MessageResponse deleteAddress(Long userId, Long addressId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Not found user."));
+        if (!userRepository.existsById(userId)) {
+            throw new ResourceNotFoundException("Not found user.");
+        }
 
         Address address = addressRepository.findById(addressId)
                 .orElseThrow(() -> new ResourceNotFoundException("Not found address."));
@@ -129,8 +130,9 @@ public class AddressServiceImpl implements AddressService{
 
     @Override
     public MessageResponse setDefaultAddress(Long userId, Long addressId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Not found user."));
+        if (!userRepository.existsById(userId)) {
+            throw new ResourceNotFoundException("Not found user.");
+        }
 
         Address address = addressRepository.findById(addressId)
                 .orElseThrow(() -> new ResourceNotFoundException("Not found address."));
@@ -163,23 +165,25 @@ public class AddressServiceImpl implements AddressService{
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<AddressResponse> getMyAddresses(Long userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Not found user."));
+        if (!userRepository.existsById(userId)) {
+            throw new ResourceNotFoundException("Not found user.");
+        }
 
         List<Address> addresses = addressRepository.findByUserId(userId);
 
-        return addresses.stream().map(address -> {
-            return AddressResponse.builder()
-                .id(address.getId())
-                .fullName(address.getFullName())
-                .phone(address.getPhone())
-                .province(address.getProvince())
-                .district(address.getDistrict())
-                .ward(address.getWard())
-                .specificAddress(address.getSpecificAddress())
-                .isDefault(address.getIsDefault())
-                .build();
-        }).collect(Collectors.toList());
+        return addresses.stream()
+                .map(address -> AddressResponse.builder()
+                        .id(address.getId())
+                        .fullName(address.getFullName())
+                        .phone(address.getPhone())
+                        .province(address.getProvince())
+                        .district(address.getDistrict())
+                        .ward(address.getWard())
+                        .specificAddress(address.getSpecificAddress())
+                        .isDefault(address.getIsDefault())
+                        .build())
+                .toList();
     }
 }
