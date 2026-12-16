@@ -4,6 +4,7 @@ import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.common.service.MailService;
 import com.ecommerce.backend.modules.auth.entity.User;
+import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -117,6 +119,14 @@ class OrderAdminServiceImplTest {
                 .build();
 
         item.setOrder(order);
+    }
+
+    private void stubRestore(long variantId, long quantity, Inventory targetInventory, long remaining) {
+        when(inventoryRepository.addStock(eq(variantId), eq(quantity), any(Instant.class))).thenReturn(1);
+        var balance = mock(StockBalanceProjection.class);
+        when(balance.getInventory()).thenReturn(targetInventory);
+        when(balance.getRemaining()).thenReturn(remaining);
+        when(inventoryRepository.findStockBalance(variantId)).thenReturn(Optional.of(balance));
     }
 
     @Nested
@@ -311,7 +321,7 @@ class OrderAdminServiceImplTest {
         @DisplayName("Transition to CANCELLED restores stock, sends mail, and sets cancel message")
         void updateOrderStatus_ToCancelled_RestoresStock() {
             when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
+            stubRestore(101L, 2L, inventory, 12L);
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
@@ -323,8 +333,7 @@ class OrderAdminServiceImplTest {
             assertNotNull(response);
             assertEquals(OrderStatus.CANCELLED, response.getOrderStatus());
             assertEquals("Order cancelled successfully.", response.getMessage());
-            assertEquals(12L, inventory.getQuantity()); // 10 + 2
-            verify(inventoryRepository, times(1)).save(inventory);
+            verify(inventoryRepository, times(1)).addStock(eq(101L), eq(2L), any(Instant.class));
             verify(inventoryHistoryRepository, times(1)).save(any(InventoryHistory.class));
             verify(mailService, times(1)).sendOrderCancellationEmail(
                     eq("admin_user@example.com"),
@@ -338,7 +347,7 @@ class OrderAdminServiceImplTest {
         void updateOrderStatus_ToCancelled_PaidOrder_SetsPendingRefund() {
             order.setPaymentStatus(PaymentStatus.PAID);
             when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
+            stubRestore(101L, 2L, inventory, 12L);
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
@@ -351,8 +360,7 @@ class OrderAdminServiceImplTest {
             assertEquals(OrderStatus.CANCELLED, response.getOrderStatus());
             assertEquals(PaymentStatus.PENDING_REFUND, response.getPaymentStatus());
             assertEquals("Order cancelled. Your refund will be processed within 3-5 business days.", response.getMessage());
-            assertEquals(12L, inventory.getQuantity());
-            verify(inventoryRepository, times(1)).save(inventory);
+            verify(inventoryRepository, times(1)).addStock(eq(101L), eq(2L), any(Instant.class));
             verify(inventoryHistoryRepository, times(1)).save(any(InventoryHistory.class));
             verify(mailService, times(1)).sendOrderCancellationEmail(
                     eq("admin_user@example.com"),
@@ -370,7 +378,7 @@ class OrderAdminServiceImplTest {
         void cancelOrder_Success() {
             order.setPaymentStatus(PaymentStatus.UNPAID);
             when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
+            stubRestore(101L, 2L, inventory, 12L);
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             CancelOrderRequest request = CancelOrderRequest.builder()
@@ -383,8 +391,7 @@ class OrderAdminServiceImplTest {
             assertEquals(OrderStatus.CANCELLED, response.getOrderStatus());
             assertEquals("Customer requested refund", response.getCancelReason());
             assertEquals("Order cancelled successfully.", response.getMessage());
-            assertEquals(12L, inventory.getQuantity());
-            verify(inventoryRepository, times(1)).save(inventory);
+            verify(inventoryRepository, times(1)).addStock(eq(101L), eq(2L), any(Instant.class));
             verify(inventoryHistoryRepository, times(1)).save(any(InventoryHistory.class));
             verify(mailService, times(1)).sendOrderCancellationEmail(
                     eq("admin_user@example.com"),
@@ -394,11 +401,46 @@ class OrderAdminServiceImplTest {
         }
 
         @Test
+        @DisplayName("Cancel order restores SKUs in ascending variantId order")
+        void cancelOrder_MultipleItems_RestoresInAscendingVariantOrder() {
+            ProductVariant variantLow = ProductVariant.builder().id(50L).sku("SKU-000").price(BigDecimal.valueOf(50.0)).build();
+            Inventory inventoryLow = Inventory.builder().id(200L).quantity(5L).build();
+            OrderItem itemLow = OrderItem.builder()
+                    .id(302L).productVariant(variantLow).productName("Other Product")
+                    .unitPrice(BigDecimal.valueOf(50.0)).quantity(1).subtotal(BigDecimal.valueOf(50.0)).build();
+            itemLow.setOrder(order);
+            order.setItems(new ArrayList<>(List.of(item, itemLow))); // 101L before 50L
+
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            stubRestore(50L, 1L, inventoryLow, 6L);
+            stubRestore(101L, 2L, inventory, 12L);
+            when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+            orderAdminService.cancelOrder(401L, CancelOrderRequest.builder().reason("Check order").build());
+
+            InOrder inOrder = inOrder(inventoryRepository);
+            inOrder.verify(inventoryRepository).addStock(eq(50L), eq(1L), any(Instant.class));
+            inOrder.verify(inventoryRepository).addStock(eq(101L), eq(2L), any(Instant.class));
+        }
+
+        @Test
+        @DisplayName("Cancel order with missing inventory throws IllegalStateException")
+        void cancelOrder_MissingInventory_ThrowsIllegalStateException() {
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            when(inventoryRepository.addStock(eq(101L), eq(2L), any(Instant.class))).thenReturn(0);
+
+            assertThrows(IllegalStateException.class, () ->
+                    orderAdminService.cancelOrder(401L, CancelOrderRequest.builder().reason("Missing stock").build()));
+            verify(orderRepository, never()).save(any(Order.class));
+            verify(inventoryHistoryRepository, never()).save(any(InventoryHistory.class));
+        }
+
+        @Test
         @DisplayName("Cancel paid order sets PENDING_REFUND and refund message")
         void cancelOrder_PaidOrder_SetsPendingRefund() {
             order.setPaymentStatus(PaymentStatus.PAID);
             when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
+            stubRestore(101L, 2L, inventory, 12L);
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             CancelOrderRequest request = CancelOrderRequest.builder()
@@ -440,7 +482,7 @@ class OrderAdminServiceImplTest {
         void cancelOrder_NoUserEmail_DoesNotSendEmail() {
             order.setUser(null);
             when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantIdForUpdate(101L)).thenReturn(Optional.of(inventory));
+            stubRestore(101L, 2L, inventory, 12L);
             when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
 
             CancelOrderRequest request = CancelOrderRequest.builder()

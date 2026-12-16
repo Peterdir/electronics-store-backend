@@ -10,6 +10,7 @@ import com.ecommerce.backend.modules.cart.entity.Cart;
 import com.ecommerce.backend.modules.cart.entity.CartItem;
 import com.ecommerce.backend.modules.cart.repository.CartRepository;
 import com.ecommerce.backend.modules.cart.service.CartService;
+import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -521,12 +523,20 @@ class OrderServiceImplTest {
                     .build();
         }
 
+        private void stubRestore(long variantId, long quantity, Inventory inventory, long remaining) {
+            when(inventoryRepository.addStock(eq(variantId), eq(quantity), any(Instant.class))).thenReturn(1);
+            var balance = mock(StockBalanceProjection.class);
+            when(balance.getInventory()).thenReturn(inventory);
+            when(balance.getRemaining()).thenReturn(remaining);
+            when(inventoryRepository.findStockBalance(variantId)).thenReturn(Optional.of(balance));
+        }
+
         @Test
-        @DisplayName("TC-ORDER-12 [Positive - A4]: Cancel pending order successfully restores inventory and logs history")
+        @DisplayName("TC-ORDER-12 [Positive - A4]: Cancel pending order successfully locks order, restores inventory atomically and logs history")
         void cancelMyOrder_PendingOrder_Success() {
-            when(orderRepository.findById(5001L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantId(101L)).thenReturn(Optional.of(inventory1));
-            when(inventoryRepository.findByProductVariantId(102L)).thenReturn(Optional.of(inventory2));
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
+            stubRestore(101L, 1L, inventory1, 51L);
+            stubRestore(102L, 2L, inventory2, 22L);
             when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
             OrderDetailUserResponse response = orderService.cancelMyOrder(1L, 5001L, cancelRequest);
@@ -537,21 +547,36 @@ class OrderServiceImplTest {
             assertNotNull(response.getCancelledAt());
             assertEquals("Order cancelled successfully.", response.getMessage());
 
-            // Check inventory restored: variant1 (50 + 1 = 51), variant2 (20 + 2 = 22)
-            assertEquals(51L, inventory1.getQuantity());
-            assertEquals(22L, inventory2.getQuantity());
-            verify(inventoryRepository, times(2)).save(any(Inventory.class));
+            verify(orderRepository).findByIdForUpdate(5001L);
+            verify(inventoryRepository).addStock(eq(101L), eq(1L), any(Instant.class));
+            verify(inventoryRepository).addStock(eq(102L), eq(2L), any(Instant.class));
             verify(inventoryHistoryRepository, times(2)).save(any(InventoryHistory.class));
             verify(orderRepository, times(1)).save(order);
+        }
+
+        @Test
+        @DisplayName("TC-ORDER-12a [Positive]: Restores SKUs in ascending variantId order even when order items are reversed")
+        void cancelMyOrder_ReversedItems_RestoresInAscendingVariantOrder() {
+            order.setItems(new ArrayList<>(List.of(item2, item1)));
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
+            stubRestore(101L, 1L, inventory1, 51L);
+            stubRestore(102L, 2L, inventory2, 22L);
+            when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+            orderService.cancelMyOrder(1L, 5001L, cancelRequest);
+
+            InOrder inOrder = inOrder(inventoryRepository);
+            inOrder.verify(inventoryRepository).addStock(eq(101L), eq(1L), any(Instant.class));
+            inOrder.verify(inventoryRepository).addStock(eq(102L), eq(2L), any(Instant.class));
         }
 
         @Test
         @DisplayName("TC-ORDER-12b [Positive - E2]: Cancel paid order sets PENDING_REFUND and returns refund message")
         void cancelMyOrder_PaidOrder_SetsPendingRefund() {
             order.setPaymentStatus(PaymentStatus.PAID);
-            when(orderRepository.findById(5001L)).thenReturn(Optional.of(order));
-            when(inventoryRepository.findByProductVariantId(101L)).thenReturn(Optional.of(inventory1));
-            when(inventoryRepository.findByProductVariantId(102L)).thenReturn(Optional.of(inventory2));
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
+            stubRestore(101L, 1L, inventory1, 51L);
+            stubRestore(102L, 2L, inventory2, 22L);
             when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
             OrderDetailUserResponse response = orderService.cancelMyOrder(1L, 5001L, cancelRequest);
@@ -563,9 +588,22 @@ class OrderServiceImplTest {
         }
 
         @Test
+        @DisplayName("TC-ORDER-12c [Negative]: Missing inventory row during restore throws IllegalStateException to rollback")
+        void cancelMyOrder_MissingInventory_ThrowsIllegalStateException() {
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
+            when(inventoryRepository.addStock(eq(101L), eq(1L), any(Instant.class))).thenReturn(0);
+
+            assertThrows(IllegalStateException.class, () ->
+                    orderService.cancelMyOrder(1L, 5001L, cancelRequest)
+            );
+            verify(orderRepository, never()).save(any(Order.class));
+            verify(inventoryHistoryRepository, never()).save(any(InventoryHistory.class));
+        }
+
+        @Test
         @DisplayName("TC-ORDER-13 [Negative]: Cancel order owned by someone else throws BadRequestException")
         void cancelMyOrder_Unauthorized_ThrowsException() {
-            when(orderRepository.findById(5001L)).thenReturn(Optional.of(order));
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
 
             BadRequestException ex = assertThrows(BadRequestException.class, () ->
                     orderService.cancelMyOrder(2L, 5001L, cancelRequest)
@@ -578,7 +616,7 @@ class OrderServiceImplTest {
         @DisplayName("TC-ORDER-14 [Negative]: Cancel order already delivered throws BadRequestException")
         void cancelMyOrder_AlreadyDelivered_ThrowsException() {
             order.setOrderStatus(OrderStatus.DELIVERED);
-            when(orderRepository.findById(5001L)).thenReturn(Optional.of(order));
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
 
             BadRequestException ex = assertThrows(BadRequestException.class, () ->
                     orderService.cancelMyOrder(1L, 5001L, cancelRequest)
@@ -590,7 +628,7 @@ class OrderServiceImplTest {
         @DisplayName("TC-ORDER-15 [Negative]: Cancel order currently shipped throws BadRequestException")
         void cancelMyOrder_Shipped_ThrowsException() {
             order.setOrderStatus(OrderStatus.SHIPPED);
-            when(orderRepository.findById(5001L)).thenReturn(Optional.of(order));
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
 
             BadRequestException ex = assertThrows(BadRequestException.class, () ->
                     orderService.cancelMyOrder(1L, 5001L, cancelRequest)
@@ -602,7 +640,7 @@ class OrderServiceImplTest {
         @DisplayName("TC-ORDER-16 [Negative]: Cancel order already cancelled throws BadRequestException")
         void cancelMyOrder_AlreadyCancelled_ThrowsException() {
             order.setOrderStatus(OrderStatus.CANCELLED);
-            when(orderRepository.findById(5001L)).thenReturn(Optional.of(order));
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
 
             BadRequestException ex = assertThrows(BadRequestException.class, () ->
                     orderService.cancelMyOrder(1L, 5001L, cancelRequest)

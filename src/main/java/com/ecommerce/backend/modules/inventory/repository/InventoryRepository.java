@@ -41,6 +41,17 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long> {
     int deductIfAvailable(@Param("variantId") Long variantId,
                           @Param("quantity") long quantity, @Param("now") Instant now);
 
+    @Modifying
+    @Query("""
+        UPDATE Inventory i
+        SET i.quantity = COALESCE(i.quantity, 0) + :quantity, i.updatedAt = :now
+        WHERE i.productVariant.id = :variantId
+          AND :quantity > 0
+        """)
+    int addStock(@Param("variantId") Long variantId,
+                 @Param("quantity") long quantity,
+                 @Param("now") Instant now);
+
     @Query("SELECT i AS inventory, i.quantity AS remaining FROM Inventory i WHERE i.productVariant.id = :variantId")
     Optional<StockBalanceProjection> findStockBalance(@Param("variantId") Long variantId);
 

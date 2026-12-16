@@ -11,6 +11,7 @@ import com.ecommerce.backend.modules.cart.entity.Cart;
 import com.ecommerce.backend.modules.cart.entity.CartItem;
 import com.ecommerce.backend.modules.cart.repository.CartRepository;
 import com.ecommerce.backend.modules.cart.service.CartService;
+import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.enums.InventoryAction;
 import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
@@ -40,7 +41,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 
 @Service
 @RequiredArgsConstructor
@@ -214,7 +217,7 @@ public class OrderServiceImpl implements OrderService {
     @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     @Transactional
     public OrderDetailUserResponse cancelMyOrder(Long userId, Long orderId, CancelOrderRequest request) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("This order no longer exists or its status has been changed. Data is being updated."));
 
         if (order.getUser() == null || !order.getUser().getId().equals(userId)) {
@@ -299,40 +302,43 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private void restoreInventory(Order order, String reason) {
-        if (order.getItems() == null) return;
-
-        for (OrderItem item : order.getItems()) {
-            if (item != null) {
-                ProductVariant productVariant = item.getProductVariant();
-
-                if (productVariant != null && productVariant.getId() != null) {
-                    inventoryRepository.findByProductVariantId(productVariant.getId())
-                            .ifPresent(inventory -> {
-                                long currentQuantity = inventory.getQuantity() != null ? inventory.getQuantity() : 0L;
-                                long newQuantity = currentQuantity + item.getQuantity();
-                                inventory.setQuantity(newQuantity);
-                                inventory.setUpdatedAt(Instant.now());
-                                inventoryRepository.save(inventory);
-
-                                String customerName = order.getUser() != null && order.getUser().getFullName() != null
-                                        ? order.getUser().getFullName()
-                                        : "Unknown user";
-
-                                InventoryHistory history = InventoryHistory.builder()
-                                        .inventory(inventory)
-                                        .action(InventoryAction.ADD)
-                                        .quantityChanged((long) item.getQuantity())
-                                        .finalStock(newQuantity)
-                                        .reason("Restocked from cancelled order #" + order.getId() + ": " + reason)
-                                        .performedBy("Customer: " + customerName)
-                                        .createdAt(Instant.now())
-                                        .build();
-
-                                inventoryHistoryRepository.save(history);
-                            });
-                }
-            }
+        if (order.getItems() == null || order.getItems().isEmpty()) {
+            return;
         }
+
+        Map<Long, Integer> quantities = new TreeMap<>();
+        for (OrderItem item : order.getItems()) {
+            if (item == null || item.getProductVariant() == null || item.getProductVariant().getId() == null) {
+                throw new IllegalStateException("Order item missing product variant for order #" + order.getId());
+            }
+            quantities.merge(item.getProductVariant().getId(), item.getQuantity(), Integer::sum);
+        }
+
+        String customerName = order.getUser() != null && order.getUser().getFullName() != null
+                ? order.getUser().getFullName()
+                : "Unknown user";
+        Instant now = Instant.now();
+
+        quantities.forEach((variantId, quantity) -> {
+            if (inventoryRepository.addStock(variantId, quantity, now) != 1) {
+                throw new IllegalStateException("Missing inventory when restoring variant: " + variantId);
+            }
+
+            StockBalanceProjection balance = inventoryRepository.findStockBalance(variantId)
+                    .orElseThrow(() -> new IllegalStateException("Missing inventory after restore: " + variantId));
+
+            InventoryHistory history = InventoryHistory.builder()
+                    .inventory(balance.getInventory())
+                    .action(InventoryAction.ADD)
+                    .quantityChanged((long) quantity)
+                    .finalStock(balance.getRemaining())
+                    .reason("Restocked from cancelled order #" + order.getId() + ": " + reason)
+                    .performedBy("Customer: " + customerName)
+                    .createdAt(now)
+                    .build();
+
+            inventoryHistoryRepository.save(history);
+        });
     }
 
     private Cart getOrCreateCart(Long userId) {

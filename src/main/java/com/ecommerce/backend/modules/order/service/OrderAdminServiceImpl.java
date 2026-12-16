@@ -4,6 +4,7 @@ import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.common.service.MailService;
 import com.ecommerce.backend.config.CacheNames;
+import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.enums.InventoryAction;
 import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
@@ -29,6 +30,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 @Service
 @RequiredArgsConstructor
@@ -180,37 +183,40 @@ public class OrderAdminServiceImpl implements OrderAdminService {
     }
 
     private void restoreInventory(Order order, String reason, String actor) {
-        if (order.getItems() == null) return;
-
-        for (OrderItem item : order.getItems()) {
-            if (item != null) {
-                ProductVariant productVariant = item.getProductVariant();
-
-                if (productVariant != null && productVariant.getId() != null) {
-                    inventoryRepository.findByProductVariantIdForUpdate(productVariant.getId())
-                            .ifPresent(inventory -> {
-                               long currentQuantity = inventory.getQuantity() != null ? inventory.getQuantity() : 0L;
-
-                               long newQuantity = currentQuantity + item.getQuantity();
-                               inventory.setQuantity(newQuantity);
-                               inventory.setUpdatedAt(Instant.now());
-                               inventoryRepository.save(inventory);
-
-                                InventoryHistory history = InventoryHistory.builder()
-                                        .inventory(inventory)
-                                        .action(InventoryAction.ADD)
-                                        .quantityChanged((long) item.getQuantity())
-                                        .finalStock(newQuantity)
-                                        .reason("Restocked from cancelled order #" + order.getId() + ": " + reason)
-                                        .performedBy(actor)
-                                        .createdAt(Instant.now())
-                                        .build();
-
-                                inventoryHistoryRepository.save(history);
-                            });
-                }
-            }
+        if (order.getItems() == null || order.getItems().isEmpty()) {
+            return;
         }
+
+        Map<Long, Integer> quantities = new TreeMap<>();
+        for (OrderItem item : order.getItems()) {
+            if (item == null || item.getProductVariant() == null || item.getProductVariant().getId() == null) {
+                throw new IllegalStateException("Order item missing product variant for order #" + order.getId());
+            }
+            quantities.merge(item.getProductVariant().getId(), item.getQuantity(), Integer::sum);
+        }
+
+        Instant now = Instant.now();
+
+        quantities.forEach((variantId, quantity) -> {
+            if (inventoryRepository.addStock(variantId, quantity, now) != 1) {
+                throw new IllegalStateException("Missing inventory when restoring variant: " + variantId);
+            }
+
+            StockBalanceProjection balance = inventoryRepository.findStockBalance(variantId)
+                    .orElseThrow(() -> new IllegalStateException("Missing inventory after restore: " + variantId));
+
+            InventoryHistory history = InventoryHistory.builder()
+                    .inventory(balance.getInventory())
+                    .action(InventoryAction.ADD)
+                    .quantityChanged((long) quantity)
+                    .finalStock(balance.getRemaining())
+                    .reason("Restocked from cancelled order #" + order.getId() + ": " + reason)
+                    .performedBy(actor)
+                    .createdAt(now)
+                    .build();
+
+            inventoryHistoryRepository.save(history);
+        });
     }
 
     private OrderListAdminResponse mapToOrderListResponse(Order order) {
