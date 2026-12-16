@@ -1,20 +1,24 @@
 package com.ecommerce.backend.modules.inventory.repository;
 
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
+import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
 @Repository
 public interface InventoryRepository extends JpaRepository<Inventory, Long> {
+
     @EntityGraph(attributePaths = {"productVariant", "productVariant.product"})
     @Query("""
             SELECT i from Inventory i
@@ -26,6 +30,19 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long> {
             @Param("maxQuantity") Long maxQuantity);
 
     Optional<Inventory> findByProductVariantId(Long productVariantId);
+
+    @Modifying
+    @Query("""
+        UPDATE Inventory i
+        SET i.quantity = i.quantity - :quantity, i.updatedAt = :now
+        WHERE i.productVariant.id = :variantId
+          AND :quantity > 0 AND i.quantity >= :quantity
+        """)
+    int deductIfAvailable(@Param("variantId") Long variantId,
+                          @Param("quantity") long quantity, @Param("now") Instant now);
+
+    @Query("SELECT i AS inventory, i.quantity AS remaining FROM Inventory i WHERE i.productVariant.id = :variantId")
+    Optional<StockBalanceProjection> findStockBalance(@Param("variantId") Long variantId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT i FROM Inventory i WHERE i.id = :id")

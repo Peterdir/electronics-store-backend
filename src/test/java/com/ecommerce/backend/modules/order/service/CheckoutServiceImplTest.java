@@ -14,6 +14,7 @@ import com.ecommerce.backend.modules.coupon.entity.Coupon;
 import com.ecommerce.backend.modules.coupon.enums.DiscountType;
 import com.ecommerce.backend.modules.coupon.repository.CouponRepository;
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
+import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.enums.InventoryAction;
 import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
@@ -57,6 +58,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -209,6 +212,14 @@ class CheckoutServiceImplTest {
                 .build();
     }
 
+    private void stubDeduction(long variantId, long quantity, Inventory inventory, long remaining) {
+        when(inventoryRepository.deductIfAvailable(eq(variantId), eq(quantity), any(Instant.class))).thenReturn(1);
+        var balance = mock(StockBalanceProjection.class);
+        when(balance.getInventory()).thenReturn(inventory);
+        when(balance.getRemaining()).thenReturn(remaining);
+        when(inventoryRepository.findStockBalance(variantId)).thenReturn(Optional.of(balance));
+    }
+
     private void stubOrderSave() {
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
             Order o = invocation.getArgument(0);
@@ -244,7 +255,7 @@ class CheckoutServiceImplTest {
             when(addressRepository.findById(10L)).thenReturn(Optional.of(address));
             when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(cart));
             when(inventoryRepository.findByProductVariantId(1001L)).thenReturn(Optional.of(inventory1));
-            when(inventoryRepository.findByProductVariantIdForUpdate(1001L)).thenReturn(Optional.of(inventory1));
+            stubDeduction(1001L, 2L, inventory1, 8L);
             stubOrderSave();
 
             CheckoutResponse response = checkoutService.placeOrder(1L, request);
@@ -265,8 +276,7 @@ class CheckoutServiceImplTest {
             assertEquals(1, response.getItems().size());
 
             // Tồn kho giảm từ 10 xuống 8 và lưu lịch sử kho
-            assertEquals(8L, inventory1.getQuantity());
-            verify(inventoryRepository).save(inventory1);
+            verify(inventoryRepository, never()).save(any());
 
             ArgumentCaptor<InventoryHistory> historyCaptor = ArgumentCaptor.forClass(InventoryHistory.class);
             verify(inventoryHistoryRepository).save(historyCaptor.capture());
@@ -302,7 +312,7 @@ class CheckoutServiceImplTest {
             when(userRepository.findById(1L)).thenReturn(Optional.of(user));
             when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(cart));
             when(inventoryRepository.findByProductVariantId(1001L)).thenReturn(Optional.of(inventory1));
-            when(inventoryRepository.findByProductVariantIdForUpdate(1001L)).thenReturn(Optional.of(inventory1));
+            stubDeduction(1001L, 2L, inventory1, 8L);
             when(couponRepository.findByCode("SALE15")).thenReturn(Optional.of(percentageCoupon));
             when(couponRepository.incrementUsedCountIfAvailable(anyLong(), any(Instant.class))).thenReturn(1);
             stubOrderSave();
@@ -337,7 +347,7 @@ class CheckoutServiceImplTest {
             when(userRepository.findById(1L)).thenReturn(Optional.of(user));
             when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(cart));
             when(inventoryRepository.findByProductVariantId(1001L)).thenReturn(Optional.of(inventory1));
-            when(inventoryRepository.findByProductVariantIdForUpdate(1001L)).thenReturn(Optional.of(inventory1));
+            stubDeduction(1001L, 2L, inventory1, 8L);
             when(couponRepository.findByCode("GIAM300K")).thenReturn(Optional.of(fixedCoupon));
             when(couponRepository.incrementUsedCountIfAvailable(anyLong(), any(Instant.class))).thenReturn(1);
             stubOrderSave();
@@ -376,8 +386,8 @@ class CheckoutServiceImplTest {
             when(productVariantRepository.findById(1002L)).thenReturn(Optional.of(variant2));
             when(inventoryRepository.findByProductVariantId(1001L)).thenReturn(Optional.of(inventory1));
             when(inventoryRepository.findByProductVariantId(1002L)).thenReturn(Optional.of(inventory2));
-            when(inventoryRepository.findByProductVariantIdForUpdate(1001L)).thenReturn(Optional.of(inventory1));
-            when(inventoryRepository.findByProductVariantIdForUpdate(1002L)).thenReturn(Optional.of(inventory2));
+            stubDeduction(1001L, 5L, inventory1, 5L);
+            stubDeduction(1002L, 1L, inventory2, 4L);
             stubOrderSave();
 
             CheckoutResponse response = checkoutService.placeOrder(1L, request);
@@ -386,8 +396,10 @@ class CheckoutServiceImplTest {
             assertEquals(new BigDecimal("650000"), response.getSubtotal());
             assertEquals(new BigDecimal("680000"), response.getTotalPrice());
             assertEquals(2, response.getItems().size());
-            assertEquals(5L, inventory1.getQuantity());
-            assertEquals(4L, inventory2.getQuantity());
+            var histories = ArgumentCaptor.forClass(InventoryHistory.class);
+            verify(inventoryHistoryRepository, times(2)).save(histories.capture());
+            assertThat(histories.getAllValues()).extracting(InventoryHistory::getFinalStock)
+                    .containsExactly(5L, 4L);
             verifyNoInteractions(cartRepository);
         }
 
@@ -420,6 +432,23 @@ class CheckoutServiceImplTest {
     class GuestCheckoutTests {
 
         @Test
+        void placeGuestOrder_LastUnitAlreadySold_RejectsWithoutHistoryOrEmail() {
+            var request = manualCodRequest();
+            request.setContactEmail("guest@example.com");
+            request.setDirectItems(List.of(new CheckoutItem(1001L, 1)));
+            inventory1.setQuantity(1L);
+            when(productVariantRepository.findById(1001L)).thenReturn(Optional.of(variant1));
+            when(inventoryRepository.findByProductVariantId(1001L)).thenReturn(Optional.of(inventory1));
+            when(inventoryRepository.deductIfAvailable(eq(1001L), eq(1L), any(Instant.class))).thenReturn(0);
+            stubOrderSave();
+
+            assertThrows(BadRequestException.class, () -> checkoutService.placeGuestOrder(request));
+
+            verify(inventoryRepository).deductIfAvailable(eq(1001L), eq(1L), any(Instant.class));
+            verifyNoInteractions(inventoryHistoryRepository, orderNotificationService);
+        }
+
+        @Test
         @DisplayName("Should place guest order with contact email and enqueue confirmation")
         void placeGuestOrder_ValidRequest_Success() {
             CheckoutRequest request = CheckoutRequest.builder()
@@ -434,7 +463,7 @@ class CheckoutServiceImplTest {
 
             when(productVariantRepository.findById(1001L)).thenReturn(Optional.of(variant1));
             when(inventoryRepository.findByProductVariantId(1001L)).thenReturn(Optional.of(inventory1));
-            when(inventoryRepository.findByProductVariantIdForUpdate(1001L)).thenReturn(Optional.of(inventory1));
+            stubDeduction(1001L, 2L, inventory1, 8L);
             stubOrderSave();
 
             CheckoutResponse response = checkoutService.placeGuestOrder(request);
@@ -612,19 +641,20 @@ class CheckoutServiceImplTest {
         }
 
         @Test
-        @DisplayName("Should throw BadRequestException if locked stock becomes insufficient during deduction")
-        void placeOrder_StockInsufficientAtLockTime_ThrowsBadRequest() {
+        @DisplayName("Should throw BadRequestException if stock runs out after the initial read")
+        void placeOrder_StockLostBeforeDeduction_ThrowsBadRequest() {
             CheckoutRequest request = manualCodRequest();
-            Inventory lockedLowStock = Inventory.builder().id(2001L).quantity(1L).build();
 
             when(userRepository.findById(1L)).thenReturn(Optional.of(user));
             when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(cart));
             when(inventoryRepository.findByProductVariantId(1001L)).thenReturn(Optional.of(inventory1));
-            when(inventoryRepository.findByProductVariantIdForUpdate(1001L)).thenReturn(Optional.of(lockedLowStock));
+            when(inventoryRepository.deductIfAvailable(eq(1001L), eq(2L), any(Instant.class))).thenReturn(0);
             stubOrderSave();
 
             assertThrows(BadRequestException.class, () -> checkoutService.placeOrder(1L, request));
-            verify(inventoryRepository, never()).save(any());
+            verify(inventoryHistoryRepository, never()).save(any());
+            verify(cartRepository, never()).save(any());
+            assertEquals(1, cart.getItems().size());
         }
 
         @Test
@@ -677,7 +707,7 @@ class CheckoutServiceImplTest {
             when(userRepository.findById(1L)).thenReturn(Optional.of(user));
             when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(cart));
             when(inventoryRepository.findByProductVariantId(1001L)).thenReturn(Optional.of(inventory1));
-            when(inventoryRepository.findByProductVariantIdForUpdate(1001L)).thenReturn(Optional.of(inventory1));
+            stubDeduction(1001L, 2L, inventory1, 8L);
             when(couponRepository.findByCode("SALE15")).thenReturn(Optional.of(percentageCoupon));
             when(couponRepository.incrementUsedCountIfAvailable(anyLong(), any(Instant.class))).thenReturn(0);
             stubOrderSave();

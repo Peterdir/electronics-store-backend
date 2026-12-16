@@ -14,6 +14,7 @@ import com.ecommerce.backend.modules.coupon.entity.Coupon;
 import com.ecommerce.backend.modules.coupon.enums.DiscountType;
 import com.ecommerce.backend.modules.coupon.repository.CouponRepository;
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
+import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.enums.InventoryAction;
 import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
@@ -430,28 +431,22 @@ public class CheckoutServiceImpl implements CheckoutService {
     }
 
     private void deductSingleItem(Long variantId, Long orderId, int quantity, String customerName) {
-        Inventory inventory = inventoryRepository.findByProductVariantIdForUpdate(variantId)
-                .orElseThrow(() -> new BadRequestException("Some items are out of stock. Please update your cart."));
-
-        long currentStock = inventory.getQuantity() != null ? inventory.getQuantity() : 0L;
-        if (quantity > currentStock) {
+        Instant now = Instant.now();
+        if (inventoryRepository.deductIfAvailable(variantId, quantity, now) != 1) {
             throw new BadRequestException("Some items are out of stock. Please update your cart.");
         }
 
-        long newQuantity = currentStock - quantity;
-
-        inventory.setUpdatedAt(Instant.now());
-        inventory.setQuantity(newQuantity);
-        inventoryRepository.save(inventory);
+        StockBalanceProjection balance = inventoryRepository.findStockBalance(variantId)
+                .orElseThrow(() -> new IllegalStateException("Missing inventory after deduction: " + variantId));
 
         inventoryHistoryRepository.save(InventoryHistory.builder()
-                .inventory(inventory)
+                .inventory(balance.getInventory())
                 .action(InventoryAction.DEDUCT)
                 .quantityChanged((long) quantity)
-                .finalStock(newQuantity)
+                .finalStock(balance.getRemaining())
                 .performedBy(customerName)
                 .reason("Deducted for order #: " + orderId)
-                .createdAt(Instant.now())
+                .createdAt(now)
                 .build());
     }
 
