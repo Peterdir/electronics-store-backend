@@ -37,8 +37,7 @@ public class ProductController {
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "NEWEST") ProductSort sort) {
 
-        ProductSort sortOption = (sort != null) ? sort : ProductSort.NEWEST;
-        Pageable pageable = PageRequest.of(page, size, sortOption.toSort());
+        Pageable pageable = PageRequest.of(page, size, sort.toSort());
 
         Page<ProductResponse> response = productService.searchProducts(
                 keyword, categoryId, brandId, minPrice, maxPrice, pageable);

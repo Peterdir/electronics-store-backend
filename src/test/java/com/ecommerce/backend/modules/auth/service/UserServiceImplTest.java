@@ -107,8 +107,9 @@ class UserServiceImplTest {
         void changeUserStatus_Success() {
             when(userRepository.findById(1L)).thenReturn(Optional.of(mockUser));
 
-            userService.changeUserStatus(1L, UserStatus.INACTIVE);
+            String message = userService.changeUserStatus(1L, UserStatus.INACTIVE);
 
+            assertEquals("User account locked successfully.", message);
             assertEquals(UserStatus.INACTIVE, mockUser.getStatus());
             verify(userRepository, times(1)).save(mockUser);
         }

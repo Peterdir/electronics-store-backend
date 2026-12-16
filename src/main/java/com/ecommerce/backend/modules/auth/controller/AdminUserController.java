@@ -34,21 +34,14 @@ public class AdminUserController {
     }
 
     @PutMapping("/{id}/status")
-    public ResponseEntity<String> changeUserStatus (@PathVariable Long id, @RequestParam UserStatus status) {
-        userService.changeUserStatus(id, status);
-
-        String message = status == UserStatus.INACTIVE
-                ? "User account locked successfully."
-                : "User account unlocked successfully.";
-
-        return ResponseEntity.ok(message);
+    public ResponseEntity<String> changeUserStatus(@PathVariable Long id, @RequestParam UserStatus status) {
+        return ResponseEntity.ok(userService.changeUserStatus(id, status));
     }
 
     @PutMapping("/{id}/role")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<String> changeUserRole(@PathVariable Long id, @RequestParam Role role) {
-        userService.changeUserRole(id, role);
-        return ResponseEntity.ok("User role updated successfully to " + role + ".");
+        return ResponseEntity.ok(userService.changeUserRole(id, role));
     }
 
     @GetMapping("/{id}")

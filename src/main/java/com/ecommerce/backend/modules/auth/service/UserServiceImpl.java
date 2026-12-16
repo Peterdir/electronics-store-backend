@@ -38,7 +38,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional
-    public void changeUserStatus(Long id, UserStatus status) {
+    public String changeUserStatus(Long id, UserStatus status) {
 
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
@@ -55,17 +55,23 @@ public class UserServiceImpl implements UserService {
         user.setStatus(status);
 
         userRepository.save(user);
+
+        return status == UserStatus.INACTIVE
+                ? "User account locked successfully."
+                : "User account unlocked successfully.";
     }
 
     @Override
     @Transactional
-    public void changeUserRole(Long id, Role role) {
+    public String changeUserRole(Long id, Role role) {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         user.setRole(role);
 
         userRepository.save(user);
+
+        return "User role updated successfully to " + role + ".";
     }
 
     @Override

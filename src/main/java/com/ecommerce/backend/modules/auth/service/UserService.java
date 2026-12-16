@@ -12,9 +12,9 @@ import org.springframework.data.domain.Pageable;
 public interface UserService {
     Page<UserAdminResponse> getAdminUsers(String keyword, Pageable pageable);
 
-    void changeUserStatus(Long id, UserStatus status);
+    String changeUserStatus(Long id, UserStatus status);
 
-    void changeUserRole(Long id, Role role);
+    String changeUserRole(Long id, Role role);
 
     UserAdminResponse getUserDetails(Long id);
 
