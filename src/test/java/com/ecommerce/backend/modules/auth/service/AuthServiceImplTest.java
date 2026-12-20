@@ -4,21 +4,26 @@ import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.DuplicateResourceException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.common.service.MailService;
+import com.ecommerce.backend.modules.auth.dto.internal.GoogleUserInfo;
 import com.ecommerce.backend.modules.auth.dto.request.*;
 import com.ecommerce.backend.modules.auth.dto.response.AuthResponse;
 import com.ecommerce.backend.modules.auth.dto.response.MessageResponse;
 import com.ecommerce.backend.modules.auth.entity.User;
+import com.ecommerce.backend.modules.auth.enums.AuthProvider;
 import com.ecommerce.backend.modules.auth.enums.Role;
 import com.ecommerce.backend.modules.auth.enums.UserStatus;
 import com.ecommerce.backend.modules.auth.repository.UserRepository;
+import com.ecommerce.backend.security.GoogleTokenVerifier;
 import com.ecommerce.backend.security.JwtService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -58,6 +63,9 @@ class AuthServiceImplTest {
 
     @Mock
     private JwtDecoder jwtDecoder;
+
+    @Mock
+    private GoogleTokenVerifier googleTokenVerifier;
 
     @InjectMocks
     private AuthServiceImpl authService;
@@ -321,5 +329,251 @@ class AuthServiceImplTest {
         verify(userRepository, times(1)).save(activeUser);
         verify(redisTemplate, times(1)).delete("reset_password:valid-token");
         assertThat(response.getMessage()).isEqualTo("Password reset successfully.");
+    }
+
+    // ==========================================
+    // GOOGLE SIGN-IN TESTS
+    // ==========================================
+
+    @Test
+    @DisplayName("Login: Should fail with helpful message for Google-only account without local password")
+    void login_Fail_GoogleAccountWithoutPassword() {
+        User googleOnlyUser = User.builder()
+                .id(10L)
+                .email("googleonly@example.com")
+                .password(null)
+                .googleId("sub-google-only")
+                .authProvider(AuthProvider.GOOGLE)
+                .status(UserStatus.ACTIVE)
+                .role(Role.CUSTOMER)
+                .build();
+
+        LoginRequest request = new LoginRequest();
+        request.setEmail("googleonly@example.com");
+        request.setPassword("anyPassword");
+
+        when(userRepository.findByEmail("googleonly@example.com")).thenReturn(Optional.of(googleOnlyUser));
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> authService.login(request));
+        assertThat(ex.getMessage()).contains("Google Sign-In");
+        verifyNoInteractions(passwordEncoder);
+    }
+
+    @Test
+    @DisplayName("Google Login: Should create new ACTIVE CUSTOMER account for first-time Google user")
+    void loginWithGoogle_Success_NewCustomer() {
+        GoogleLoginRequest request = new GoogleLoginRequest("valid.google.token");
+        GoogleUserInfo googleInfo = new GoogleUserInfo(
+                "google-sub-001",
+                "new.google@example.com",
+                true,
+                "Nguyen Google",
+                "https://lh3.googleusercontent.com/a/avatar"
+        );
+
+        when(googleTokenVerifier.verify("valid.google.token")).thenReturn(googleInfo);
+        when(userRepository.findByGoogleId("google-sub-001")).thenReturn(Optional.empty());
+        when(userRepository.findByEmail("new.google@example.com")).thenReturn(Optional.empty());
+        when(jwtService.generateToken(any(User.class))).thenReturn("app.jwt.new");
+
+        AuthResponse response = authService.loginWithGoogle(request);
+
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(userCaptor.capture());
+        User saved = userCaptor.getValue();
+
+        assertThat(saved.getEmail()).isEqualTo("new.google@example.com");
+        assertThat(saved.getPassword()).isNull();
+        assertThat(saved.getGoogleId()).isEqualTo("google-sub-001");
+        assertThat(saved.getAuthProvider()).isEqualTo(AuthProvider.GOOGLE);
+        assertThat(saved.getFullName()).isEqualTo("Nguyen Google");
+        assertThat(saved.getAvatarUrl()).isEqualTo("https://lh3.googleusercontent.com/a/avatar");
+        assertThat(saved.getRole()).isEqualTo(Role.CUSTOMER);
+        assertThat(saved.getStatus()).isEqualTo(UserStatus.ACTIVE);
+
+        assertThat(response.getAccessToken()).isEqualTo("app.jwt.new");
+        assertThat(response.getTokenType()).isEqualTo("Bearer");
+        assertThat(response.getUser().getAuthProvider()).isEqualTo(AuthProvider.GOOGLE);
+        assertThat(response.getUser().isHasPassword()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Google Login: Should sign in returning Google user without overwriting profile")
+    void loginWithGoogle_Success_ReturningGoogleUser() {
+        User existingGoogleUser = User.builder()
+                .id(11L)
+                .email("returning@example.com")
+                .password(null)
+                .googleId("google-sub-002")
+                .authProvider(AuthProvider.GOOGLE)
+                .fullName("Custom User Name")
+                .avatarUrl("https://existing.avatar/img.png")
+                .role(Role.CUSTOMER)
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        GoogleUserInfo googleInfo = new GoogleUserInfo(
+                "google-sub-002",
+                "returning@example.com",
+                true,
+                "Google Profile Name",
+                "https://lh3.googleusercontent.com/a/new-avatar"
+        );
+
+        when(googleTokenVerifier.verify("token")).thenReturn(googleInfo);
+        when(userRepository.findByGoogleId("google-sub-002")).thenReturn(Optional.of(existingGoogleUser));
+        when(jwtService.generateToken(existingGoogleUser)).thenReturn("app.jwt.returning");
+
+        AuthResponse response = authService.loginWithGoogle(new GoogleLoginRequest("token"));
+
+        assertThat(response.getAccessToken()).isEqualTo("app.jwt.returning");
+        assertThat(existingGoogleUser.getFullName()).isEqualTo("Custom User Name");
+        assertThat(existingGoogleUser.getAvatarUrl()).isEqualTo("https://existing.avatar/img.png");
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Google Login: Should link existing ACTIVE LOCAL customer while preserving password")
+    void loginWithGoogle_Success_LinkActiveLocalCustomer() {
+        GoogleUserInfo googleInfo = new GoogleUserInfo(
+                "google-sub-003",
+                "active@example.com",
+                true,
+                "Active User",
+                "https://lh3.googleusercontent.com/a/pic"
+        );
+
+        when(googleTokenVerifier.verify("token")).thenReturn(googleInfo);
+        when(userRepository.findByGoogleId("google-sub-003")).thenReturn(Optional.empty());
+        when(userRepository.findByEmail("active@example.com")).thenReturn(Optional.of(activeUser));
+        when(jwtService.generateToken(activeUser)).thenReturn("app.jwt.linked");
+
+        AuthResponse response = authService.loginWithGoogle(new GoogleLoginRequest("token"));
+
+        assertThat(activeUser.getGoogleId()).isEqualTo("google-sub-003");
+        assertThat(activeUser.getPassword()).isEqualTo("encoded_password");
+        assertThat(activeUser.getAuthProvider()).isEqualTo(AuthProvider.LOCAL);
+        assertThat(activeUser.getFullName()).isEqualTo("Active User");
+        assertThat(activeUser.getAvatarUrl()).isEqualTo("https://lh3.googleusercontent.com/a/pic");
+        verify(userRepository).save(activeUser);
+        assertThat(response.getAccessToken()).isEqualTo("app.jwt.linked");
+        assertThat(response.getUser().isHasPassword()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Google Login: Should activate PENDING local user and clear unverified password")
+    void loginWithGoogle_Success_ActivatePendingUserAndClearPassword() {
+        GoogleUserInfo googleInfo = new GoogleUserInfo(
+                "google-sub-004",
+                "pending@example.com",
+                true,
+                "Pending User",
+                null
+        );
+
+        when(googleTokenVerifier.verify("token")).thenReturn(googleInfo);
+        when(userRepository.findByGoogleId("google-sub-004")).thenReturn(Optional.empty());
+        when(userRepository.findByEmail("pending@example.com")).thenReturn(Optional.of(pendingUser));
+        when(jwtService.generateToken(pendingUser)).thenReturn("app.jwt.activated");
+
+        AuthResponse response = authService.loginWithGoogle(new GoogleLoginRequest("token"));
+
+        assertThat(pendingUser.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(pendingUser.getPassword()).isNull();
+        assertThat(pendingUser.getGoogleId()).isEqualTo("google-sub-004");
+        assertThat(pendingUser.getAuthProvider()).isEqualTo(AuthProvider.GOOGLE);
+        verify(userRepository).save(pendingUser);
+        assertThat(response.getAccessToken()).isEqualTo("app.jwt.activated");
+        assertThat(response.getUser().isHasPassword()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Google Login: Should reject locked (INACTIVE) customer account")
+    void loginWithGoogle_Fail_LockedAccount() {
+        User lockedUser = User.builder()
+                .id(12L)
+                .email("locked@example.com")
+                .googleId("google-sub-locked")
+                .role(Role.CUSTOMER)
+                .status(UserStatus.INACTIVE)
+                .build();
+
+        GoogleUserInfo googleInfo = new GoogleUserInfo("google-sub-locked", "locked@example.com", true, "Locked", null);
+
+        when(googleTokenVerifier.verify("token")).thenReturn(googleInfo);
+        when(userRepository.findByGoogleId("google-sub-locked")).thenReturn(Optional.of(lockedUser));
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> authService.loginWithGoogle(new GoogleLoginRequest("token")));
+        assertThat(ex.getMessage()).contains("locked");
+        verify(jwtService, never()).generateToken(any());
+    }
+
+    @Test
+    @DisplayName("Google Login: Should reject internal roles (ADMIN/MANAGER/STAFF)")
+    void loginWithGoogle_Fail_InternalRoleBlocked() {
+        User adminUser = User.builder()
+                .id(13L)
+                .email("admin@example.com")
+                .password("encoded")
+                .role(Role.ADMIN)
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        GoogleUserInfo googleInfo = new GoogleUserInfo("google-sub-admin", "admin@example.com", true, "Admin", null);
+
+        when(googleTokenVerifier.verify("token")).thenReturn(googleInfo);
+        when(userRepository.findByGoogleId("google-sub-admin")).thenReturn(Optional.empty());
+        when(userRepository.findByEmail("admin@example.com")).thenReturn(Optional.of(adminUser));
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> authService.loginWithGoogle(new GoogleLoginRequest("token")));
+        assertThat(ex.getMessage()).contains("only available for customer accounts");
+        verify(userRepository, never()).save(any());
+        verify(jwtService, never()).generateToken(any());
+    }
+
+    @Test
+    @DisplayName("Google Login: Should reject when email is already linked to a different Google ID")
+    void loginWithGoogle_Fail_ConflictingGoogleId() {
+        activeUser.setGoogleId("different-google-sub");
+        GoogleUserInfo googleInfo = new GoogleUserInfo("new-google-sub", "active@example.com", true, "User", null);
+
+        when(googleTokenVerifier.verify("token")).thenReturn(googleInfo);
+        when(userRepository.findByGoogleId("new-google-sub")).thenReturn(Optional.empty());
+        when(userRepository.findByEmail("active@example.com")).thenReturn(Optional.of(activeUser));
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> authService.loginWithGoogle(new GoogleLoginRequest("token")));
+        assertThat(ex.getMessage()).contains("already linked to another Google account");
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Google Login: Should recover gracefully on concurrent first-login race condition")
+    void loginWithGoogle_Success_ConcurrentRaceCondition() {
+        GoogleUserInfo googleInfo = new GoogleUserInfo("google-sub-race", "race@example.com", true, "Race User", null);
+        User concurrentlyCreated = User.builder()
+                .id(99L)
+                .email("race@example.com")
+                .googleId("google-sub-race")
+                .authProvider(AuthProvider.GOOGLE)
+                .fullName("Race User")
+                .role(Role.CUSTOMER)
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(googleTokenVerifier.verify("token")).thenReturn(googleInfo);
+        when(userRepository.findByGoogleId("google-sub-race"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(concurrentlyCreated));
+        when(userRepository.findByEmail("race@example.com")).thenReturn(Optional.empty());
+        when(userRepository.save(any(User.class))).thenThrow(new DataIntegrityViolationException("Duplicate entry"));
+        when(jwtService.generateToken(concurrentlyCreated)).thenReturn("app.jwt.race");
+
+        AuthResponse response = authService.loginWithGoogle(new GoogleLoginRequest("token"));
+
+        assertThat(response.getAccessToken()).isEqualTo("app.jwt.race");
+        assertThat(response.getUser().getId()).isEqualTo(99L);
     }
 }

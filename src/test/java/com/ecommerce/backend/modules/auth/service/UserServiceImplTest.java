@@ -3,10 +3,12 @@ package com.ecommerce.backend.modules.auth.service;
 import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.modules.auth.dto.request.ChangePasswordRequest;
+import com.ecommerce.backend.modules.auth.dto.request.SetPasswordRequest;
 import com.ecommerce.backend.modules.auth.dto.request.UpdateProfileRequest;
 import com.ecommerce.backend.modules.auth.dto.response.UserAdminResponse;
 import com.ecommerce.backend.modules.auth.dto.response.UserProfileResponse;
 import com.ecommerce.backend.modules.auth.entity.User;
+import com.ecommerce.backend.modules.auth.enums.AuthProvider;
 import com.ecommerce.backend.modules.auth.enums.Role;
 import com.ecommerce.backend.modules.auth.enums.UserStatus;
 import com.ecommerce.backend.modules.auth.repository.UserRepository;
@@ -58,6 +60,7 @@ class UserServiceImplTest {
         mockUser.setPhone("0987654321");
         mockUser.setRole(Role.CUSTOMER);
         mockUser.setStatus(UserStatus.ACTIVE);
+        mockUser.setAuthProvider(AuthProvider.LOCAL);
         mockUser.setPassword("hashedOldPassword");
 
         changePasswordRequest = new ChangePasswordRequest();
@@ -175,6 +178,8 @@ class UserServiceImplTest {
             assertEquals("Nguyen Van A", response.getFullName());
             assertEquals("test@gmail.com", response.getEmail());
             assertEquals("0987654321", response.getPhone());
+            assertEquals(AuthProvider.LOCAL, response.getAuthProvider());
+            assertTrue(response.isHasPassword());
         }
 
         @Test
@@ -279,6 +284,73 @@ class UserServiceImplTest {
             assertThrows(ResourceNotFoundException.class, () ->
                     userService.changePassword("unknown@gmail.com", changePasswordRequest)
             );
+            verify(userRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("TC-USER-14 [Negative]: Throw BadRequestException when Google user has no local password")
+        void changePassword_NoLocalPassword() {
+            mockUser.setPassword(null);
+            mockUser.setAuthProvider(AuthProvider.GOOGLE);
+            when(userRepository.findByEmail("test@gmail.com")).thenReturn(Optional.of(mockUser));
+
+            BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                    userService.changePassword("test@gmail.com", changePasswordRequest)
+            );
+            assertThat(ex.getMessage()).contains("does not have a local password");
+            verifyNoInteractions(passwordEncoder);
+            verify(userRepository, never()).save(any());
+        }
+    }
+
+    // =========================================================================
+    // AC-USER-07: Thiết lập mật khẩu cho tài khoản Google (setPassword)
+    // =========================================================================
+    @Nested
+    @DisplayName("AC-USER-07: Set Password Tests")
+    class SetPasswordTests {
+
+        @Test
+        @DisplayName("TC-USER-15 [Positive]: Should set password for Google-only user")
+        void setPassword_Success() {
+            mockUser.setPassword(null);
+            mockUser.setAuthProvider(AuthProvider.GOOGLE);
+            SetPasswordRequest request = new SetPasswordRequest("NewPass@123", "NewPass@123");
+
+            when(userRepository.findById(1L)).thenReturn(Optional.of(mockUser));
+            when(passwordEncoder.encode("NewPass@123")).thenReturn("encodedNewPass");
+
+            userService.setPassword(1L, request);
+
+            assertEquals("encodedNewPass", mockUser.getPassword());
+            assertTrue(mockUser.hasPassword());
+            verify(userRepository).save(mockUser);
+        }
+
+        @Test
+        @DisplayName("TC-USER-16 [Negative]: Throw BadRequestException when password is already set")
+        void setPassword_AlreadyHasPassword() {
+            SetPasswordRequest request = new SetPasswordRequest("NewPass@123", "NewPass@123");
+            when(userRepository.findById(1L)).thenReturn(Optional.of(mockUser));
+
+            BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                    userService.setPassword(1L, request)
+            );
+            assertThat(ex.getMessage()).contains("already set");
+            verify(userRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("TC-USER-17 [Negative]: Throw BadRequestException when passwords do not match")
+        void setPassword_PasswordMismatch() {
+            mockUser.setPassword(null);
+            SetPasswordRequest request = new SetPasswordRequest("NewPass@123", "Different@123");
+            when(userRepository.findById(1L)).thenReturn(Optional.of(mockUser));
+
+            BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                    userService.setPassword(1L, request)
+            );
+            assertThat(ex.getMessage()).isEqualTo("Passwords do not match.");
             verify(userRepository, never()).save(any());
         }
     }

@@ -1,6 +1,7 @@
 package com.ecommerce.backend.modules.auth.service;
 
 import com.ecommerce.backend.modules.auth.dto.request.ChangePasswordRequest;
+import com.ecommerce.backend.modules.auth.dto.request.SetPasswordRequest;
 import com.ecommerce.backend.modules.auth.dto.request.UpdateProfileRequest;
 import com.ecommerce.backend.modules.auth.dto.response.UserAdminResponse;
 import com.ecommerce.backend.modules.auth.dto.response.UserProfileResponse;
@@ -23,4 +24,6 @@ public interface UserService {
     void updateUserProfile(Long id, UpdateProfileRequest request);
 
     void changePassword(String email, ChangePasswordRequest request);
+
+    void setPassword(Long userId, SetPasswordRequest request);
 }

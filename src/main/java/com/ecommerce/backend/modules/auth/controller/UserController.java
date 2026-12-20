@@ -1,6 +1,7 @@
 package com.ecommerce.backend.modules.auth.controller;
 
 import com.ecommerce.backend.modules.auth.dto.request.ChangePasswordRequest;
+import com.ecommerce.backend.modules.auth.dto.request.SetPasswordRequest;
 import com.ecommerce.backend.modules.auth.dto.request.UpdateProfileRequest;
 import com.ecommerce.backend.modules.auth.dto.response.MessageResponse;
 import com.ecommerce.backend.modules.auth.dto.response.UserProfileResponse;
@@ -48,6 +49,17 @@ public class UserController {
 
         return ResponseEntity.ok(MessageResponse.builder()
                 .message("Password changed successfully.")
+                .build());
+    }
+
+    @PostMapping("/set-password")
+    public ResponseEntity<MessageResponse> setPassword(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody SetPasswordRequest request) {
+        Long userId = Long.valueOf(Objects.requireNonNull(jwt.getSubject(), "JWT subject must not be null"));
+        userService.setPassword(userId, request);
+        return ResponseEntity.ok(MessageResponse.builder()
+                .message("Password set successfully.")
                 .build());
     }
 }

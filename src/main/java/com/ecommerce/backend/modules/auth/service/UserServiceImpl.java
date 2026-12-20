@@ -3,6 +3,7 @@ package com.ecommerce.backend.modules.auth.service;
 import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.modules.auth.dto.request.ChangePasswordRequest;
+import com.ecommerce.backend.modules.auth.dto.request.SetPasswordRequest;
 import com.ecommerce.backend.modules.auth.dto.request.UpdateProfileRequest;
 import com.ecommerce.backend.modules.auth.dto.response.UserAdminResponse;
 import com.ecommerce.backend.modules.auth.dto.response.UserProfileResponse;
@@ -94,6 +95,9 @@ public class UserServiceImpl implements UserService {
                 .fullName(user.getFullName())
                 .email(user.getEmail())
                 .phone(user.getPhone())
+                .authProvider(user.getAuthProvider())
+                .hasPassword(user.hasPassword())
+                .avatarUrl(user.getAvatarUrl())
                 .build();
     }
 
@@ -110,12 +114,35 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    @Transactional
     public void changePassword(String email, ChangePasswordRequest request) {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
+        if (!user.hasPassword()) {
+            throw new BadRequestException("This account does not have a local password yet. Please set a password first.");
+        }
+
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
             throw new BadRequestException("Incorrect current password.");
+        }
+
+        if (!request.getNewPassword().equals(request.getConfirmPassword())) {
+            throw new BadRequestException("Passwords do not match.");
+        }
+
+        user.setPassword(passwordEncoder.encode(request.getNewPassword()));
+        userRepository.save(user);
+    }
+
+    @Override
+    @Transactional
+    public void setPassword(Long userId, SetPasswordRequest request) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        if (user.hasPassword()) {
+            throw new BadRequestException("Password is already set. Please use change password instead.");
         }
 
         if (!request.getNewPassword().equals(request.getConfirmPassword())) {
@@ -134,6 +161,7 @@ public class UserServiceImpl implements UserService {
                 .phone(user.getPhone())
                 .role(user.getRole())
                 .status(user.getStatus())
+                .authProvider(user.getAuthProvider())
                 .build();
     }
 }

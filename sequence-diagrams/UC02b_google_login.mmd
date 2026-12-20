@@ -1,0 +1,40 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#FFFFFF","primaryColor":"#E6E6F2","primaryTextColor":"#1A1A1A","primaryBorderColor":"#7A7A8C","lineColor":"#222222","actorBkg":"#E6E6F2","actorBorderColor":"#7A7A8C","actorTextColor":"#1A1A1A","actorLineColor":"#888888","signalColor":"#222222","signalTextColor":"#1A1A1A","activationBkgColor":"#FFFFFF","activationBorderColor":"#222222","labelBoxBkgColor":"#E6E6F2","labelBoxBorderColor":"#222222","labelTextColor":"#1A1A1A","loopTextColor":"#1A1A1A","noteBkgColor":"#F5F5FA","noteBorderColor":"#7A7A8C","noteTextColor":"#1A1A1A"}}}%%
+sequenceDiagram
+    autonumber
+    actor Guest
+    participant UI
+    participant Google as Google Identity Services
+    participant AuthCtrl as AuthController
+    participant AuthSvc as AuthServiceImpl
+    participant Verifier as GoogleTokenVerifier
+    participant UserRepo as UserRepository
+    participant JwtSvc as JwtService
+
+    Guest->>+UI: Chọn Đăng nhập bằng Google
+    UI->>+Google: Mở popup xác thực Google
+    Google-->>-UI: Trả về Google ID Token (RS256)
+    UI->>+AuthCtrl: POST /api/auth/google {idToken}
+    AuthCtrl->>+AuthSvc: loginWithGoogle(request)
+    AuthSvc->>+Verifier: verify(idToken)
+    Verifier-->>-AuthSvc: GoogleUserInfo(sub, email, emailVerified, fullName, avatarUrl)
+    alt ID Token không hợp lệ / hết hạn / sai aud / email chưa verify
+        AuthSvc-->>AuthCtrl: BadRequestException
+        AuthCtrl-->>UI: 400 Bad Request
+        UI-->>Guest: Thông báo xác thực Google thất bại
+    else ID Token hợp lệ
+        AuthSvc->>+UserRepo: findByGoogleId(sub) / findByEmail(email)
+        UserRepo-->>-AuthSvc: Optional<User>
+        alt Tài khoản nội bộ (ADMIN/MANAGER/STAFF) hoặc bị khóa (INACTIVE)
+            AuthSvc-->>AuthCtrl: BadRequestException
+            AuthCtrl-->>UI: 400 Bad Request
+            UI-->>Guest: Thông báo không thể đăng nhập
+        else Khách hàng mới hoặc hợp lệ (tạo mới / liên kết googleId)
+            AuthSvc->>+UserRepo: save(user)
+            UserRepo-->>-AuthSvc: User (ACTIVE, CUSTOMER)
+            AuthSvc->>+JwtSvc: generateToken(user)
+            JwtSvc-->>-AuthSvc: accessToken (JWT HS256)
+            AuthSvc-->>-AuthCtrl: AuthResponse(accessToken, tokenType, user)
+            AuthCtrl-->>-UI: 200 OK
+            UI-->>-Guest: Lưu token, gộp giỏ hàng & chuyển hướng
+        end
+    end

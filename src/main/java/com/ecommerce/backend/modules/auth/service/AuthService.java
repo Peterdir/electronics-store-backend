@@ -13,6 +13,8 @@ public interface AuthService {
 
     AuthResponse login(LoginRequest request);
 
+    AuthResponse loginWithGoogle(GoogleLoginRequest request);
+
     void logout(String token);
 
     MessageResponse forgotPassword(ForgotPasswordRequest request);

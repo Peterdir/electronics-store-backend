@@ -1,5 +1,6 @@
 package com.ecommerce.backend.modules.auth.dto.response;
 
+import com.ecommerce.backend.modules.auth.enums.AuthProvider;
 import com.ecommerce.backend.modules.auth.enums.Role;
 import com.ecommerce.backend.modules.auth.enums.UserStatus;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -21,5 +22,7 @@ public class UserAdminResponse {
     private Role role;
 
     private UserStatus status;
+
+    private AuthProvider authProvider;
 
 }
