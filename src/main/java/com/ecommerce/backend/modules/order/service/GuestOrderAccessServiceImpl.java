@@ -1,6 +1,7 @@
 package com.ecommerce.backend.modules.order.service;
 
 import com.ecommerce.backend.common.exception.BadRequestException;
+import com.ecommerce.backend.common.mail.MailLinkLifetime;
 import com.ecommerce.backend.modules.order.dto.internal.GuestOrderSessionGrant;
 import com.ecommerce.backend.modules.order.entity.Order;
 import com.ecommerce.backend.modules.order.entity.GuestOrderToken;
@@ -29,7 +30,7 @@ public class GuestOrderAccessServiceImpl implements GuestOrderAccessService {
     private final OrderNotificationService orderNotificationService;
     private final StringRedisTemplate redis;
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final Duration LINK_TTL = Duration.ofMinutes(30);
+    private static final Duration LINK_TTL = Duration.ofMinutes(MailLinkLifetime.GUEST_ORDER_MINUTES);
     private static final String INVALID_LINK = "Liên kết không hợp lệ hoặc đã hết hạn. Vui lòng yêu cầu liên kết mới.";
 
     private boolean allow(String key, int limit, Duration duration) {
