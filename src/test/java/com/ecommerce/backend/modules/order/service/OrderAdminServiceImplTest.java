@@ -4,6 +4,7 @@ import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.common.service.MailService;
 import com.ecommerce.backend.modules.auth.entity.User;
+import com.ecommerce.backend.modules.coupon.repository.CouponRepository;
 import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
@@ -58,6 +59,9 @@ class OrderAdminServiceImplTest {
 
     @Mock
     private InventoryHistoryRepository inventoryHistoryRepository;
+
+    @Mock
+    private CouponRepository couponRepository;
 
     @Mock
     private MailService mailService;
@@ -335,6 +339,7 @@ class OrderAdminServiceImplTest {
             assertEquals("Order cancelled successfully.", response.getMessage());
             verify(inventoryRepository, times(1)).addStock(eq(101L), eq(2L), any(Instant.class));
             verify(inventoryHistoryRepository, times(1)).save(any(InventoryHistory.class));
+            verify(couponRepository, never()).decrementUsedCountByCode(anyString(), any(Instant.class));
             verify(mailService, times(1)).sendOrderCancellationEmail(
                     eq("admin_user@example.com"),
                     eq(401L),
@@ -362,11 +367,29 @@ class OrderAdminServiceImplTest {
             assertEquals("Order cancelled. Your refund will be processed within 3-5 business days.", response.getMessage());
             verify(inventoryRepository, times(1)).addStock(eq(101L), eq(2L), any(Instant.class));
             verify(inventoryHistoryRepository, times(1)).save(any(InventoryHistory.class));
+            verify(couponRepository, never()).decrementUsedCountByCode(anyString(), any(Instant.class));
             verify(mailService, times(1)).sendOrderCancellationEmail(
                     eq("admin_user@example.com"),
                     eq(401L),
                     eq("Cancelled by Admin via status update")
             );
+        }
+
+        @Test
+        @DisplayName("Update order status to CANCELLED with coupon restores coupon usage")
+        void updateOrderStatus_ToCancelledWithCoupon_RestoresCouponUsage() {
+            order.setCouponCode("SALE15");
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            stubRestore(101L, 2L, inventory, 12L);
+            when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+            UpdateOrderStatusRequest request = UpdateOrderStatusRequest.builder()
+                    .newStatus(OrderStatus.CANCELLED)
+                    .build();
+
+            orderAdminService.updateOrderStatus(401L, request);
+
+            verify(couponRepository).decrementUsedCountByCode(eq("SALE15"), any(Instant.class));
         }
     }
 
@@ -393,11 +416,26 @@ class OrderAdminServiceImplTest {
             assertEquals("Order cancelled successfully.", response.getMessage());
             verify(inventoryRepository, times(1)).addStock(eq(101L), eq(2L), any(Instant.class));
             verify(inventoryHistoryRepository, times(1)).save(any(InventoryHistory.class));
+            verify(couponRepository, never()).decrementUsedCountByCode(anyString(), any(Instant.class));
             verify(mailService, times(1)).sendOrderCancellationEmail(
                     eq("admin_user@example.com"),
                     eq(401L),
                     eq("Customer requested refund")
             );
+        }
+
+        @Test
+        @DisplayName("Cancel order with coupon restores coupon usage")
+        void cancelOrder_WithCoupon_RestoresCouponUsage() {
+            order.setCouponCode("GIAM300K");
+            order.setPaymentStatus(PaymentStatus.UNPAID);
+            when(orderRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(order));
+            stubRestore(101L, 2L, inventory, 12L);
+            when(orderRepository.save(any(Order.class))).thenAnswer(i -> i.getArgument(0));
+
+            orderAdminService.cancelOrder(401L, CancelOrderRequest.builder().reason("Cancel with coupon").build());
+
+            verify(couponRepository).decrementUsedCountByCode(eq("GIAM300K"), any(Instant.class));
         }
 
         @Test

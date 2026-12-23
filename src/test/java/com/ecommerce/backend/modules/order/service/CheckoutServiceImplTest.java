@@ -329,6 +329,7 @@ class CheckoutServiceImplTest {
             ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
             verify(orderRepository).save(orderCaptor.capture());
             assertEquals("custom@mail.com", orderCaptor.getValue().getContactEmail());
+            assertEquals("SALE15", orderCaptor.getValue().getCouponCode());
             verify(couponRepository).incrementUsedCountIfAvailable(anyLong(), any(Instant.class));
         }
 
@@ -690,7 +691,9 @@ class CheckoutServiceImplTest {
             // 5. Hết lượt dùng
             percentageCoupon.setEndDate(Instant.now().plus(5, ChronoUnit.DAYS));
             percentageCoupon.setUsedCount(100);
-            assertThrows(BadRequestException.class, () -> checkoutService.placeOrder(1L, request));
+            BadRequestException exhaustedEx = assertThrows(BadRequestException.class,
+                    () -> checkoutService.placeOrder(1L, request));
+            assertEquals("This voucher has reached its usage limit.", exhaustedEx.getMessage());
 
             // 6. Chưa đủ giá trị đơn tối thiểu
             percentageCoupon.setUsedCount(10);
@@ -712,7 +715,9 @@ class CheckoutServiceImplTest {
             when(couponRepository.incrementUsedCountIfAvailable(anyLong(), any(Instant.class))).thenReturn(0);
             stubOrderSave();
 
-            assertThrows(BadRequestException.class, () -> checkoutService.placeOrder(1L, request));
+            BadRequestException raceEx = assertThrows(BadRequestException.class,
+                    () -> checkoutService.placeOrder(1L, request));
+            assertEquals("This voucher is no longer available or has reached its usage limit.", raceEx.getMessage());
             verify(cartRepository, never()).save(any());
         }
     }

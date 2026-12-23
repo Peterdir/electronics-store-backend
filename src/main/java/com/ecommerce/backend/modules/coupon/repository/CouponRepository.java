@@ -25,7 +25,19 @@ public interface CouponRepository extends JpaRepository<Coupon, Long> {
         UPDATE Coupon c
         SET c.usedCount = COALESCE(c.usedCount, 0) + 1, c.updatedAt = :now
         WHERE c.id = :id
+            AND c.isActive = true
+            AND (c.startDate IS NULL OR c.startDate <= :now)
+            AND (c.endDate IS NULL OR c.endDate >= :now)
             AND (c.usageLimit IS NULL OR COALESCE(c.usedCount, 0) < c.usageLimit)
             """)
     int incrementUsedCountIfAvailable(@Param("id") Long id, @Param("now") Instant now);
+
+    @Modifying
+    @Query("""
+        UPDATE Coupon c
+        SET c.usedCount = COALESCE(c.usedCount, 0) - 1, c.updatedAt = :now
+        WHERE c.code = :code
+            AND COALESCE(c.usedCount, 0) > 0
+            """)
+    int decrementUsedCountByCode(@Param("code") String code, @Param("now") Instant now);
 }

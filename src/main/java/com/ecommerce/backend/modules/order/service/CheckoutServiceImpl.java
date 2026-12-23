@@ -343,7 +343,7 @@ public class CheckoutServiceImpl implements CheckoutService {
         validateCoupon(coupon, subtotal);
 
         BigDecimal discount = calculateDiscount(coupon, subtotal);
-        return new CouponResult(coupon, couponCode, discount);
+        return new CouponResult(coupon, coupon.getCode(), discount);
     }
 
     private void validateCoupon(Coupon coupon, BigDecimal subtotal) {
@@ -361,8 +361,9 @@ public class CheckoutServiceImpl implements CheckoutService {
             throw new BadRequestException("Invalid or expired voucher code.");
         }
 
-        if (coupon.getUsageLimit() != null && coupon.getUsedCount() >= coupon.getUsageLimit()) {
-            throw new BadRequestException("Invalid or expired voucher code.");
+        int usedCount = coupon.getUsedCount() != null ? coupon.getUsedCount() : 0;
+        if (coupon.getUsageLimit() != null && usedCount >= coupon.getUsageLimit()) {
+            throw new BadRequestException("This voucher has reached its usage limit.");
         }
 
         if (coupon.getMinOrderValue() != null && subtotal.compareTo(coupon.getMinOrderValue()) < 0) {
@@ -455,7 +456,7 @@ public class CheckoutServiceImpl implements CheckoutService {
 
         int updated = couponRepository.incrementUsedCountIfAvailable(coupon.getId(), Instant.now());
         if (updated == 0) {
-            throw new BadRequestException("Invalid or expired voucher code.");
+            throw new BadRequestException("This voucher is no longer available or has reached its usage limit.");
         }
     }
 

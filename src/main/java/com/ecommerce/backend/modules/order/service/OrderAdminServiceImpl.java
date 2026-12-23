@@ -4,6 +4,7 @@ import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.common.service.MailService;
 import com.ecommerce.backend.config.CacheNames;
+import com.ecommerce.backend.modules.coupon.repository.CouponRepository;
 import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.enums.InventoryAction;
@@ -27,6 +28,7 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.time.Instant;
 import java.util.List;
@@ -40,6 +42,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
     private final OrderRepository orderRepository;
     private final InventoryRepository inventoryRepository;
     private final InventoryHistoryRepository inventoryHistoryRepository;
+    private final CouponRepository couponRepository;
     private final MailService mailService;
     private final OrderNotificationService orderNotificationService;
 
@@ -79,6 +82,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
 
         if (isCancelled) {
             restoreInventory(order, "Order status updated to CANCELLED by Admin");
+            restoreCouponUsage(order);
             order.setCancelReason("Cancelled by Admin via status update");
             order.setCancelledAt(Instant.now());
 
@@ -150,6 +154,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
         boolean isPaid = order.getPaymentStatus() == PaymentStatus.PAID;
 
         restoreInventory(order, request.getReason(), actor);
+        restoreCouponUsage(order);
         order.setOrderStatus(OrderStatus.CANCELLED);
 
         if (isPaid) {
@@ -217,6 +222,13 @@ public class OrderAdminServiceImpl implements OrderAdminService {
 
             inventoryHistoryRepository.save(history);
         });
+    }
+
+    private void restoreCouponUsage(Order order) {
+        if (!StringUtils.hasText(order.getCouponCode())) {
+            return;
+        }
+        couponRepository.decrementUsedCountByCode(order.getCouponCode().trim(), Instant.now());
     }
 
     private OrderListAdminResponse mapToOrderListResponse(Order order) {

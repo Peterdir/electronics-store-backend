@@ -10,6 +10,7 @@ import com.ecommerce.backend.modules.cart.entity.Cart;
 import com.ecommerce.backend.modules.cart.entity.CartItem;
 import com.ecommerce.backend.modules.cart.repository.CartRepository;
 import com.ecommerce.backend.modules.cart.service.CartService;
+import com.ecommerce.backend.modules.coupon.repository.CouponRepository;
 import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
@@ -77,6 +78,9 @@ class OrderServiceImplTest {
 
     @Mock
     private InventoryHistoryRepository inventoryHistoryRepository;
+
+    @Mock
+    private CouponRepository couponRepository;
 
     @Mock
     private CartService cartService;
@@ -551,7 +555,36 @@ class OrderServiceImplTest {
             verify(inventoryRepository).addStock(eq(101L), eq(1L), any(Instant.class));
             verify(inventoryRepository).addStock(eq(102L), eq(2L), any(Instant.class));
             verify(inventoryHistoryRepository, times(2)).save(any(InventoryHistory.class));
+            verify(couponRepository).decrementUsedCountByCode(eq("SAVE10"), any(Instant.class));
             verify(orderRepository, times(1)).save(order);
+        }
+
+        @Test
+        @DisplayName("TC-ORDER-12d [Positive]: Cancel order without coupon does not touch coupon repository")
+        void cancelMyOrder_WithoutCoupon_DoesNotRestoreCouponUsage() {
+            order.setCouponCode(null);
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
+            stubRestore(101L, 1L, inventory1, 51L);
+            stubRestore(102L, 2L, inventory2, 22L);
+            when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+            orderService.cancelMyOrder(1L, 5001L, cancelRequest);
+
+            verify(couponRepository, never()).decrementUsedCountByCode(anyString(), any(Instant.class));
+        }
+
+        @Test
+        @DisplayName("TC-ORDER-12e [Positive]: Cancel order with padded coupon code trims before restoring usage")
+        void cancelMyOrder_WithCoupon_RestoresCouponUsage() {
+            order.setCouponCode(" SALE15 ");
+            when(orderRepository.findByIdForUpdate(5001L)).thenReturn(Optional.of(order));
+            stubRestore(101L, 1L, inventory1, 51L);
+            stubRestore(102L, 2L, inventory2, 22L);
+            when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+            orderService.cancelMyOrder(1L, 5001L, cancelRequest);
+
+            verify(couponRepository).decrementUsedCountByCode(eq("SALE15"), any(Instant.class));
         }
 
         @Test

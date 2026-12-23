@@ -11,6 +11,7 @@ import com.ecommerce.backend.modules.cart.entity.Cart;
 import com.ecommerce.backend.modules.cart.entity.CartItem;
 import com.ecommerce.backend.modules.cart.repository.CartRepository;
 import com.ecommerce.backend.modules.cart.service.CartService;
+import com.ecommerce.backend.modules.coupon.repository.CouponRepository;
 import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.enums.InventoryAction;
@@ -37,6 +38,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -55,6 +57,7 @@ public class OrderServiceImpl implements OrderService {
     private final ProductVariantRepository productVariantRepository;
     private final InventoryRepository inventoryRepository;
     private final InventoryHistoryRepository inventoryHistoryRepository;
+    private final CouponRepository couponRepository;
     private final CartService cartService;
 
     @Override
@@ -245,6 +248,7 @@ public class OrderServiceImpl implements OrderService {
         boolean isPaid = order.getPaymentStatus() == PaymentStatus.PAID;
 
         restoreInventory(order, request.getReason());
+        restoreCouponUsage(order);
         order.setOrderStatus(OrderStatus.CANCELLED);
 
         if (isPaid) {
@@ -339,6 +343,13 @@ public class OrderServiceImpl implements OrderService {
 
             inventoryHistoryRepository.save(history);
         });
+    }
+
+    private void restoreCouponUsage(Order order) {
+        if (!StringUtils.hasText(order.getCouponCode())) {
+            return;
+        }
+        couponRepository.decrementUsedCountByCode(order.getCouponCode().trim(), Instant.now());
     }
 
     private Cart getOrCreateCart(Long userId) {
