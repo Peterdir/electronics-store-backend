@@ -16,6 +16,7 @@ import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjecti
 import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
 import com.ecommerce.backend.modules.inventory.enums.InventoryAction;
 import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
+import com.ecommerce.backend.modules.inventory.entity.Inventory;
 import com.ecommerce.backend.modules.inventory.repository.InventoryRepository;
 import com.ecommerce.backend.modules.order.dto.request.CancelOrderRequest;
 import com.ecommerce.backend.modules.order.dto.response.BuyAgainResponse;
@@ -366,11 +367,11 @@ public class OrderServiceImpl implements OrderService {
 
     private Long getAvailableStock(ProductVariant variant) {
         if (variant == null) return 0L;
-        if (variant.getInventory() != null && variant.getInventory().getQuantity() != null) {
-            return variant.getInventory().getQuantity();
+        if (variant.getInventory() != null) {
+            return variant.getInventory().getAvailableQuantity();
         }
         return inventoryRepository.findByProductVariantId(variant.getId())
-                .map(inv -> inv.getQuantity() != null ? inv.getQuantity() : 0L)
+                .map(Inventory::getAvailableQuantity)
                 .orElse(0L);
     }
 

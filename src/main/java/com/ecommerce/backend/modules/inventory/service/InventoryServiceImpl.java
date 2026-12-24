@@ -47,7 +47,8 @@ public class InventoryServiceImpl implements InventoryService {
                 .orElseThrow(() -> new ResourceNotFoundException("Inventory not found with id: " + id));
 
         Long currentStock = inventory.getQuantity() != null ? inventory.getQuantity() : 0L;
-        Long newStock = calculateNewStock(currentStock, request);
+        long reservedStock = inventory.getReservedQuantity() != null ? inventory.getReservedQuantity() : 0L;
+        Long newStock = calculateNewStock(currentStock, reservedStock, request);
 
         inventory.setQuantity(newStock);
         inventory.setUpdatedAt(Instant.now());
@@ -68,7 +69,7 @@ public class InventoryServiceImpl implements InventoryService {
         return inventoryMapper.toResponse(updatedInventory);
     }
 
-    private Long calculateNewStock(Long currentStock, AdjustStockRequest request) {
+    private Long calculateNewStock(Long currentStock, long reservedStock, AdjustStockRequest request) {
         if (request.getAction() == InventoryAction.ADD) {
             return currentStock + request.getQuantity();
         }
@@ -79,7 +80,13 @@ public class InventoryServiceImpl implements InventoryService {
                         "Cannot deduct more than the current stock. The resulting stock cannot be negative.");
             }
 
-            return currentStock - request.getQuantity();
+            long resultingStock = currentStock - request.getQuantity();
+            if (resultingStock < reservedStock) {
+                throw new BadRequestException(
+                        "Cannot deduct stock below currently reserved quantity (" + reservedStock + ").");
+            }
+
+            return resultingStock;
         }
 
         throw new BadRequestException("Invalid inventory action: " + request.getAction());

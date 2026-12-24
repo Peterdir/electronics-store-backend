@@ -20,6 +20,9 @@ public class InventoryMapper {
         ProductVariant variant = inventory.getProductVariant();
         Product product = (variant != null) ? variant.getProduct() : null;
 
+        long reservedQuantity = inventory.getReservedQuantity() != null ? inventory.getReservedQuantity() : 0L;
+        long availableQuantity = inventory.getAvailableQuantity();
+
         return InventoryResponse.builder()
                 .id(inventory.getId())
                 .productId(product != null ? product.getId() : null)
@@ -27,7 +30,9 @@ public class InventoryMapper {
                 .variantId(variant != null ? variant.getId() : null)
                 .sku(variant != null ? variant.getSku() : null)
                 .quantity(inventory.getQuantity())
-                .status(calculateStatus(inventory.getQuantity()))
+                .reservedQuantity(reservedQuantity)
+                .availableQuantity(availableQuantity)
+                .status(calculateStatus(availableQuantity))
                 .updatedAt(inventory.getUpdatedAt())
                 .build();
     }

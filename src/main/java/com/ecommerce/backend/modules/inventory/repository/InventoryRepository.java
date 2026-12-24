@@ -36,10 +36,50 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long> {
         UPDATE Inventory i
         SET i.quantity = i.quantity - :quantity, i.updatedAt = :now
         WHERE i.productVariant.id = :variantId
-          AND :quantity > 0 AND i.quantity >= :quantity
+          AND :quantity > 0
+          AND (COALESCE(i.quantity, 0) - COALESCE(i.reservedQuantity, 0)) >= :quantity
         """)
     int deductIfAvailable(@Param("variantId") Long variantId,
                           @Param("quantity") long quantity, @Param("now") Instant now);
+
+    @Modifying
+    @Query("""
+        UPDATE Inventory i
+        SET i.reservedQuantity = COALESCE(i.reservedQuantity, 0) + :quantity, i.updatedAt = :now
+        WHERE i.productVariant.id = :variantId
+          AND :quantity > 0
+          AND (COALESCE(i.quantity, 0) - COALESCE(i.reservedQuantity, 0)) >= :quantity
+        """)
+    int reserveStockIfAvailable(@Param("variantId") Long variantId,
+                                @Param("quantity") long quantity,
+                                @Param("now") Instant now);
+
+    @Modifying
+    @Query("""
+        UPDATE Inventory i
+        SET i.quantity = i.quantity - :quantity,
+            i.reservedQuantity = COALESCE(i.reservedQuantity, 0) - :quantity,
+            i.updatedAt = :now
+        WHERE i.productVariant.id = :variantId
+          AND :quantity > 0
+          AND COALESCE(i.reservedQuantity, 0) >= :quantity
+          AND COALESCE(i.quantity, 0) >= :quantity
+        """)
+    int consumeReservedStock(@Param("variantId") Long variantId,
+                             @Param("quantity") long quantity,
+                             @Param("now") Instant now);
+
+    @Modifying
+    @Query("""
+        UPDATE Inventory i
+        SET i.reservedQuantity = COALESCE(i.reservedQuantity, 0) - :quantity, i.updatedAt = :now
+        WHERE i.productVariant.id = :variantId
+          AND :quantity > 0
+          AND COALESCE(i.reservedQuantity, 0) >= :quantity
+        """)
+    int releaseReservedStock(@Param("variantId") Long variantId,
+                             @Param("quantity") long quantity,
+                             @Param("now") Instant now);
 
     @Modifying
     @Query("""

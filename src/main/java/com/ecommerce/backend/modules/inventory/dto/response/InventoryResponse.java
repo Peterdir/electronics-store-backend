@@ -29,6 +29,10 @@ public class InventoryResponse {
 
     private Long quantity;
 
+    private Long reservedQuantity;
+
+    private Long availableQuantity;
+
     private InventoryStatus status;
 
     private Instant updatedAt;

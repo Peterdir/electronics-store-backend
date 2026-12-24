@@ -6,6 +6,7 @@ import com.ecommerce.backend.modules.auth.entity.User;
 import com.ecommerce.backend.modules.auth.repository.UserRepository;
 import com.ecommerce.backend.modules.product.entity.Product;
 import com.ecommerce.backend.modules.product.entity.ProductImage;
+import com.ecommerce.backend.modules.product.enums.ProductStatus;
 import com.ecommerce.backend.modules.product.repository.ProductRepository;
 import com.ecommerce.backend.modules.wishlist.dto.response.WishlistItemResponse;
 import com.ecommerce.backend.modules.wishlist.entity.Wishlist;
@@ -82,8 +83,9 @@ public class WishlistServiceImpl implements WishlistService {
         boolean inStock = false;
         if (product.getVariants() != null) {
             long totalStock = product.getVariants().stream()
-                .filter(v -> v.getInventory() != null && v.getInventory().getQuantity() != null)
-                .mapToLong(v -> v.getInventory().getQuantity())
+                .filter(v -> v.getStatus() != ProductStatus.INACTIVE)
+                .filter(v -> v.getInventory() != null)
+                .mapToLong(v -> v.getInventory().getAvailableQuantity())
                 .sum();
             inStock = totalStock > 0;
         }

@@ -215,8 +215,8 @@ public class CartServiceImpl implements CartService{
     }
 
     private Long getAvailableStock(ProductVariant variant) {
-        if (variant.getInventory() != null && variant.getInventory().getQuantity() != null) {
-            return variant.getInventory().getQuantity();
+        if (variant != null && variant.getInventory() != null) {
+            return variant.getInventory().getAvailableQuantity();
         }
 
         return 0L;

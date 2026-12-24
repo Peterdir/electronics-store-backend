@@ -41,8 +41,8 @@ public class ProductMapper {
             return null;
         }
 
-        Long stock = (variant.getInventory() != null && variant.getInventory().getQuantity() != null) 
-                ? variant.getInventory().getQuantity() : 0L;
+        Long stock = variant.getInventory() != null
+                ? variant.getInventory().getAvailableQuantity() : 0L;
 
         List<ProductImageDetailResponse> imageResponses = variant.getImages() != null
                 ? variant.getImages().stream()

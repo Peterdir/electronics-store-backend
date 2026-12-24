@@ -242,7 +242,8 @@ public class ProductServiceImpl implements ProductService {
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
 
         Long totalStock = product.getVariants().stream()
-                .map(variant -> variant.getInventory() != null ? variant.getInventory().getQuantity() : 0L)
+                .filter(variant -> variant.getStatus() != ProductStatus.INACTIVE)
+                .map(variant -> variant.getInventory() != null ? variant.getInventory().getAvailableQuantity() : 0L)
                 .reduce(0L, Long::sum);
 
         return productMapper.toProductDetailsResponse(product, totalStock);

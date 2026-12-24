@@ -195,6 +195,25 @@ class InventoryServiceImplTest {
         }
 
         @Test
+        @DisplayName("TC-INV-07b [Negative]: Throw BadRequestException when deducting below reserved quantity")
+        void adjustStock_DeductBelowReservedQuantity_ThrowsBadRequest() {
+            mockInventory.setQuantity(10L);
+            mockInventory.setReservedQuantity(4L);
+            adjustRequest.setAction(InventoryAction.DEDUCT);
+            adjustRequest.setQuantity(7L); // 10 - 7 = 3 < 4 reserved
+
+            when(inventoryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(mockInventory));
+
+            BadRequestException ex = assertThrows(BadRequestException.class, () ->
+                    inventoryService.adjustStock(1L, adjustRequest)
+            );
+
+            assertThat(ex.getMessage()).contains("reserved quantity");
+            verify(inventoryRepository, never()).save(any());
+            verify(inventoryHistoryRepository, never()).save(any());
+        }
+
+        @Test
         @DisplayName("TC-INV-08 [Negative]: Throw ResourceNotFoundException when inventory ID does not exist")
         void adjustStock_NotFound_ThrowsResourceNotFoundException() {
             when(inventoryRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
