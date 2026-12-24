@@ -287,12 +287,8 @@ public class ReviewServiceImpl implements ReviewService {
     })
     @Transactional
     public void toggleReviewVisibility(Long reviewId) {
-        Review review = reviewRepository.findById(reviewId)
+        Review review = reviewRepository.findActiveByIdForUpdate(reviewId)
                 .orElseThrow(() -> new ResourceNotFoundException("This review has been deleted by the user and is no longer available."));
-
-        if (review.isDeleted()) {
-            throw new ResourceNotFoundException("This review has been deleted by the user and is no longer available.");
-        }
 
         review.setHidden(!review.isHidden());
         reviewRepository.save(review);
@@ -357,15 +353,7 @@ public class ReviewServiceImpl implements ReviewService {
     }
 
     private void updateProductAverageRating(Long productId) {
-        Double avg = reviewRepository.getAverageRatingByProductId(productId);
-        if (avg == null)
-            avg = 0.0;
-
-        Product product = productRepository.findById(productId).orElse(null);
-        if (product != null) {
-            product.setAverageRating(avg);
-            productRepository.save(product);
-        }
+        productRepository.recalculateAverageRating(productId);
     }
 
     private ReviewResponse mapToReviewResponse(Review review) {

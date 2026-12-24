@@ -26,7 +26,7 @@ public class AddressServiceImpl implements AddressService{
 
     @Override
     public MessageResponse addAddress(Long userId, AddressRequest request) {
-        User user = userRepository.findById(userId)
+        User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Not found user."));
 
         boolean hasAddress = addressRepository.existsByUserId(userId);
@@ -65,9 +65,8 @@ public class AddressServiceImpl implements AddressService{
 
     @Override
     public MessageResponse updateAddress(Long userId, Long addressId, AddressRequest request) {
-        if (!userRepository.existsById(userId)) {
-            throw new ResourceNotFoundException("Not found user.");
-        }
+        userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Not found user."));
 
         Address address = addressRepository.findById(addressId)
                 .orElseThrow(() -> new ResourceNotFoundException("Not found address."));
@@ -130,9 +129,8 @@ public class AddressServiceImpl implements AddressService{
 
     @Override
     public MessageResponse setDefaultAddress(Long userId, Long addressId) {
-        if (!userRepository.existsById(userId)) {
-            throw new ResourceNotFoundException("Not found user.");
-        }
+        userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Not found user."));
 
         Address address = addressRepository.findById(addressId)
                 .orElseThrow(() -> new ResourceNotFoundException("Not found address."));

@@ -18,6 +18,8 @@ public class CustomerCouponResponse {
     private Instant startDate;
     private Instant endDate;
     private boolean available;
+    private boolean usedByCurrentUser;
+    private Integer usageLimitPerUser;
     private Integer remainingUses;
     private Instant collectedAt;
 }

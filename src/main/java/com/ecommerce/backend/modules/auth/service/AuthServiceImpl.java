@@ -21,6 +21,7 @@ import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -85,7 +86,11 @@ public class AuthServiceImpl implements AuthService {
                 .authProvider(AuthProvider.LOCAL)
                 .status(UserStatus.PENDING)
                 .build();
-        userRepository.save(newUser);
+        try {
+            userRepository.save(newUser);
+        } catch (DataIntegrityViolationException ex) {
+            throw new DuplicateResourceException("This email is already registered.");
+        }
 
         sendVerificationToken(newUser.getEmail());
 

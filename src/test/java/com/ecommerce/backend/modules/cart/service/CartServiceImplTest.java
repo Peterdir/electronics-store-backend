@@ -139,37 +139,31 @@ class CartServiceImplTest {
         }
 
         @Test
-        @DisplayName("TC-CART-02 [Boundary]: User has no cart yet -> automatically create a new empty cart")
+        @DisplayName("TC-CART-02 [Boundary]: User has no cart yet -> returns virtual empty cart without inserting into DB")
         void getCart_NoExistingCart_CreatesNewCart() {
             // Arrange
             when(cartRepository.findByUserId(testUser.getId())).thenReturn(Optional.empty());
-            when(userRepository.findById(testUser.getId())).thenReturn(Optional.of(testUser));
-            when(cartRepository.save(any(Cart.class))).thenAnswer(invocation -> {
-                Cart saved = invocation.getArgument(0);
-                saved.setId(99L);
-                return saved;
-            });
+            when(userRepository.existsById(testUser.getId())).thenReturn(true);
 
             // Act
             CartResponse response = cartService.getCart(testUser.getId());
 
             // Assert
             assertNotNull(response);
-            assertEquals(99L, response.getId());
+            assertNull(response.getId());
             assertEquals(0, response.getItems().size());
             assertEquals(0, response.getTotalItems());
             assertEquals(BigDecimal.ZERO, response.getTotalPrice());
 
-            verify(userRepository, times(1)).findById(testUser.getId());
-            verify(cartRepository, times(1)).save(any(Cart.class));
+            verify(cartRepository, never()).save(any(Cart.class));
         }
 
         @Test
-        @DisplayName("TC-CART-03 [Negative]: User does not exist when attempting to get/create cart -> throws ResourceNotFoundException")
+        @DisplayName("TC-CART-03 [Negative]: User does not exist when attempting to get cart -> throws ResourceNotFoundException")
         void getCart_UserNotFound_ThrowsException() {
             // Arrange
             when(cartRepository.findByUserId(999L)).thenReturn(Optional.empty());
-            when(userRepository.findById(999L)).thenReturn(Optional.empty());
+            when(userRepository.existsById(999L)).thenReturn(false);
 
             // Act & Assert
             ResourceNotFoundException ex = assertThrows(ResourceNotFoundException.class, () ->

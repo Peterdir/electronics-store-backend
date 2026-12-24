@@ -19,6 +19,7 @@ import com.ecommerce.backend.modules.product.entity.ProductVariant;
 import com.ecommerce.backend.modules.product.enums.ProductStatus;
 import com.ecommerce.backend.modules.product.repository.ProductVariantRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,9 +39,20 @@ public class CartServiceImpl implements CartService{
     private final ProductVariantRepository productVariantRepository;
 
     @Override
+    @Transactional(readOnly = true)
     public CartResponse getCart(Long userId) {
-        Cart cart = getOrCreateCart(userId);
-        return mapToCartResponse(cart);
+        return cartRepository.findByUserId(userId)
+                .map(this::mapToCartResponse)
+                .orElseGet(() -> {
+                    if (!userRepository.existsById(userId)) {
+                        throw new ResourceNotFoundException("Not found user.");
+                    }
+                    return CartResponse.builder()
+                            .items(List.of())
+                            .totalItems(0)
+                            .totalPrice(BigDecimal.ZERO)
+                            .build();
+                });
     }
 
     @Override
@@ -210,7 +222,12 @@ public class CartServiceImpl implements CartService{
                     Cart newCart = Cart.builder()
                             .user(user)
                             .build();
-                    return cartRepository.save(newCart);
+                    try {
+                        return cartRepository.save(newCart);
+                    } catch (DataIntegrityViolationException ex) {
+                        return cartRepository.findByUserId(userId)
+                                .orElseThrow(() -> ex);
+                    }
                 });
     }
 

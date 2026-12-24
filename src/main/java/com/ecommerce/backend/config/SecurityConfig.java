@@ -116,6 +116,12 @@ public class SecurityConfig {
                 OAuth2Error error = new OAuth2Error("invalid_token", "This token has been logged out", null);
                 return OAuth2TokenValidatorResult.failure(error);
             }
+
+            String subject = token.getSubject();
+            if (subject != null && redisTemplate.opsForValue().get("user_blocked:" + subject) != null) {
+                OAuth2Error error = new OAuth2Error("invalid_token", "This account has been locked. Please contact support.", null);
+                return OAuth2TokenValidatorResult.failure(error);
+            }
             return OAuth2TokenValidatorResult.success();
         };
 

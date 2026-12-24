@@ -111,14 +111,14 @@ public class CheckoutServiceImpl implements CheckoutService {
             itemsResult = buildOrderItemsFromCart(cart);
         }
 
-        CouponResult couponResult = applyCouponIfPresent(
-                request.getCouponCode(), itemsResult.subtotal());
-
-        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
-
         String contactEmail = StringUtils.hasText(request.getContactEmail())
                 ? request.getContactEmail().trim()
                 : user.getEmail();
+
+        CouponResult couponResult = applyCouponIfPresent(
+                request.getCouponCode(), itemsResult.subtotal(), userId, contactEmail);
+
+        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
 
         Order order = buildOrder(user, shippingInfo, contactEmail, shippingFee,
                 couponResult, itemsResult, totalPrice, request.getPaymentMethod());
@@ -178,13 +178,14 @@ public class CheckoutServiceImpl implements CheckoutService {
 
         OrderItemsResult itemsResult = buildOrderItemsFromDirectItems(request.getDirectItems());
 
-        CouponResult couponResult = applyCouponIfPresent(request.getCouponCode(), itemsResult.subtotal());
-
-        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
-
         String contactEmail = StringUtils.hasText(request.getContactEmail())
                 ? request.getContactEmail().trim()
                 : null;
+
+        CouponResult couponResult = applyCouponIfPresent(
+                request.getCouponCode(), itemsResult.subtotal(), null, contactEmail);
+
+        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
 
         Order order = buildOrder(null, shippingInfo, contactEmail, shippingFee,
                 couponResult, itemsResult, totalPrice, request.getPaymentMethod());
@@ -221,12 +222,13 @@ public class CheckoutServiceImpl implements CheckoutService {
         ShippingInfo shippingInfo = resolveShippingAddress(request, userId);
         BigDecimal shippingFee = calculateShippingFee(request.getShippingMethod());
         OrderItemsResult itemsResult = buildOrderItemsFromSession(session);
-        CouponResult couponResult = applyCouponIfPresent(request.getCouponCode(), itemsResult.subtotal());
-        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
-
         String contactEmail = StringUtils.hasText(request.getContactEmail())
                 ? request.getContactEmail().trim()
                 : user.getEmail();
+
+        CouponResult couponResult = applyCouponIfPresent(
+                request.getCouponCode(), itemsResult.subtotal(), userId, contactEmail);
+        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
 
         Order order = buildOrder(user, shippingInfo, contactEmail, shippingFee,
                 couponResult, itemsResult, totalPrice, request.getPaymentMethod());
@@ -292,10 +294,11 @@ public class CheckoutServiceImpl implements CheckoutService {
         );
         BigDecimal shippingFee = calculateShippingFee(request.getShippingMethod());
         OrderItemsResult itemsResult = buildOrderItemsFromSession(session);
-        CouponResult couponResult = applyCouponIfPresent(request.getCouponCode(), itemsResult.subtotal());
-        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
-
         String contactEmail = request.getContactEmail().trim();
+
+        CouponResult couponResult = applyCouponIfPresent(
+                request.getCouponCode(), itemsResult.subtotal(), null, contactEmail);
+        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
 
         Order order = buildOrder(null, shippingInfo, contactEmail, shippingFee,
                 couponResult, itemsResult, totalPrice, request.getPaymentMethod());
@@ -533,7 +536,7 @@ public class CheckoutServiceImpl implements CheckoutService {
         return new OrderItemsResult(orderItems, subtotal);
     }
 
-    private CouponResult applyCouponIfPresent(String couponCode, BigDecimal subtotal) {
+    private CouponResult applyCouponIfPresent(String couponCode, BigDecimal subtotal, Long userId, String contactEmail) {
         if (!StringUtils.hasText(couponCode)) {
             return new CouponResult(null, null, BigDecimal.ZERO);
         }
@@ -545,6 +548,19 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .ifPresent(error -> {
                     throw new BadRequestException(error);
                 });
+
+        int perUserLimit = coupon.getUsageLimitPerUser() != null ? coupon.getUsageLimitPerUser() : 1;
+        if (perUserLimit > 0) {
+            long usedByCustomer = 0L;
+            if (userId != null) {
+                usedByCustomer = orderRepository.countNonCancelledByUserIdAndCouponCode(userId, coupon.getCode());
+            } else if (StringUtils.hasText(contactEmail)) {
+                usedByCustomer = orderRepository.countNonCancelledByContactEmailAndCouponCode(contactEmail.trim(), coupon.getCode());
+            }
+            if (usedByCustomer >= perUserLimit) {
+                throw new BadRequestException("Bạn đã sử dụng hết số lượt cho phép của mã giảm giá này.");
+            }
+        }
 
         BigDecimal discount = CheckoutPricingCalculator.calculateDiscount(coupon, subtotal);
         return new CouponResult(coupon, coupon.getCode(), discount);
@@ -564,6 +580,10 @@ public class CheckoutServiceImpl implements CheckoutService {
             BigDecimal totalPrice,
             PaymentMethod paymentMethod
     ) {
+        Instant paymentDueAt = paymentMethod == PaymentMethod.VNPAY
+                ? Instant.now().plus(15, java.time.temporal.ChronoUnit.MINUTES)
+                : null;
+
         Order order = Order.builder()
                 .user(user)
                 .recipientName(shippingInfo.recipientName())
@@ -578,6 +598,7 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .orderStatus(OrderStatus.PENDING)
                 .paymentStatus(PaymentStatus.UNPAID)
                 .paymentMethod(paymentMethod)
+                .paymentDueAt(paymentDueAt)
                 .build();
 
         for (OrderItem item : itemsResult.items()) {

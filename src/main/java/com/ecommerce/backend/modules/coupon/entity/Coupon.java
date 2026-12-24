@@ -37,6 +37,10 @@ public class Coupon {
     @Column(nullable = false)
     private Integer usageLimit; // Tổng lượt cho phép sử dụng
 
+    @Column(name = "usage_limit_per_user")
+    @Builder.Default
+    private Integer usageLimitPerUser = 1;
+
     @Builder.Default
     private Integer usedCount = 0; // Số lượt đã dùng
 

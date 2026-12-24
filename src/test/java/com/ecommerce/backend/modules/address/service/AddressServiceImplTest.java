@@ -100,7 +100,7 @@ class AddressServiceImplTest {
         @Test
         @DisplayName("TC-ADDR-01 [Boundary]: First address added for user should automatically be marked as default")
         void addAddress_FirstAddress_AutoMarkedDefault() {
-            when(userRepository.findById(10L)).thenReturn(Optional.of(testUser));
+            when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(testUser));
             when(addressRepository.existsByUserId(10L)).thenReturn(false);
 
             MessageResponse response = addressService.addAddress(10L, addressRequest);
@@ -115,7 +115,7 @@ class AddressServiceImplTest {
         @DisplayName("TC-ADDR-02 [Positive]: Adding subsequent address marked as default should unset existing default")
         void addAddress_SubsequentAddressAsDefault_UnsetsOldDefault() {
             addressRequest.setIsDefault(true);
-            when(userRepository.findById(10L)).thenReturn(Optional.of(testUser));
+            when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(testUser));
             when(addressRepository.existsByUserId(10L)).thenReturn(true);
             when(addressRepository.findByUserId(10L)).thenReturn(List.of(defaultAddress, secondAddress));
 
@@ -130,7 +130,7 @@ class AddressServiceImplTest {
         @Test
         @DisplayName("TC-ADDR-03 [Negative]: Throw ResourceNotFoundException when user does not exist")
         void addAddress_UserNotFound_ThrowsException() {
-            when(userRepository.findById(999L)).thenReturn(Optional.empty());
+            when(userRepository.findByIdForUpdate(999L)).thenReturn(Optional.empty());
 
             assertThrows(ResourceNotFoundException.class, () ->
                     addressService.addAddress(999L, addressRequest)
@@ -149,7 +149,7 @@ class AddressServiceImplTest {
         @Test
         @DisplayName("TC-ADDR-04 [Positive]: Update non-default address successfully")
         void updateAddress_NonDefault_Success() {
-            when(userRepository.existsById(10L)).thenReturn(true);
+            when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(testUser));
             when(addressRepository.findById(102L)).thenReturn(Optional.of(secondAddress));
 
             addressRequest.setSpecificAddress("New Street 100");
@@ -165,7 +165,7 @@ class AddressServiceImplTest {
         @DisplayName("TC-ADDR-05 [Positive]: Update address to default unsets previous default")
         void updateAddress_SetToDefault_UnsetsPreviousDefault() {
             addressRequest.setIsDefault(true);
-            when(userRepository.existsById(10L)).thenReturn(true);
+            when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(testUser));
             when(addressRepository.findById(102L)).thenReturn(Optional.of(secondAddress));
             when(addressRepository.findByUserId(10L)).thenReturn(List.of(defaultAddress, secondAddress));
 
@@ -181,7 +181,7 @@ class AddressServiceImplTest {
         @Test
         @DisplayName("TC-ADDR-06 [Negative]: Throw BadRequestException when updating address belonging to another user")
         void updateAddress_ForbiddenUser_ThrowsBadRequest() {
-            when(userRepository.existsById(20L)).thenReturn(true);
+            when(userRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(User.builder().id(20L).build()));
             when(addressRepository.findById(101L)).thenReturn(Optional.of(defaultAddress)); // Owned by 10L
 
             BadRequestException ex = assertThrows(BadRequestException.class, () ->
@@ -194,7 +194,7 @@ class AddressServiceImplTest {
         @Test
         @DisplayName("TC-ADDR-07 [Negative]: Throw ResourceNotFoundException when address ID not found")
         void updateAddress_AddressNotFound_ThrowsException() {
-            when(userRepository.existsById(10L)).thenReturn(true);
+            when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(testUser));
             when(addressRepository.findById(999L)).thenReturn(Optional.empty());
 
             assertThrows(ResourceNotFoundException.class, () ->
@@ -260,7 +260,7 @@ class AddressServiceImplTest {
         @Test
         @DisplayName("TC-ADDR-11 [Positive]: Set second address as default successfully unsets old default")
         void setDefaultAddress_Success() {
-            when(userRepository.existsById(10L)).thenReturn(true);
+            when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(testUser));
             when(addressRepository.findById(102L)).thenReturn(Optional.of(secondAddress));
             when(addressRepository.findByUserId(10L)).thenReturn(List.of(defaultAddress, secondAddress));
 
@@ -277,7 +277,7 @@ class AddressServiceImplTest {
         @Test
         @DisplayName("TC-ADDR-12 [Boundary]: Setting an already default address returns informational message without modifying others")
         void setDefaultAddress_AlreadyDefault_ReturnsMessage() {
-            when(userRepository.existsById(10L)).thenReturn(true);
+            when(userRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(testUser));
             when(addressRepository.findById(101L)).thenReturn(Optional.of(defaultAddress));
 
             MessageResponse response = addressService.setDefaultAddress(10L, 101L);
@@ -290,7 +290,7 @@ class AddressServiceImplTest {
         @Test
         @DisplayName("TC-ADDR-13 [Negative]: Throw BadRequestException when setting default on address owned by another user")
         void setDefaultAddress_ForbiddenUser_ThrowsBadRequest() {
-            when(userRepository.existsById(20L)).thenReturn(true);
+            when(userRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(User.builder().id(20L).build()));
             when(addressRepository.findById(101L)).thenReturn(Optional.of(defaultAddress));
 
             assertThrows(BadRequestException.class, () ->

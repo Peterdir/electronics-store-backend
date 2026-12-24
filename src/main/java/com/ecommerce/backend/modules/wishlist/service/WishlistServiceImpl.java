@@ -12,6 +12,7 @@ import com.ecommerce.backend.modules.wishlist.dto.response.WishlistItemResponse;
 import com.ecommerce.backend.modules.wishlist.entity.Wishlist;
 import com.ecommerce.backend.modules.wishlist.repository.WishlistRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -50,7 +51,11 @@ public class WishlistServiceImpl implements WishlistService {
                 .user(user)
                 .product(product)
                 .build();
-        wishlistRepository.save(wishlist);
+        try {
+            wishlistRepository.save(wishlist);
+        } catch (DataIntegrityViolationException ex) {
+            return MessageResponse.builder().message("Product is already in your wishlist.").build();
+        }
 
         return MessageResponse.builder().message("Product added to your wishlist.").build();
     }

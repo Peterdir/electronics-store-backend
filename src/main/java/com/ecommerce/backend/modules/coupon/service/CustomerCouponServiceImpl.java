@@ -8,12 +8,16 @@ import com.ecommerce.backend.modules.coupon.entity.CollectedCoupon;
 import com.ecommerce.backend.modules.coupon.entity.Coupon;
 import com.ecommerce.backend.modules.coupon.repository.CollectedCouponRepository;
 import com.ecommerce.backend.modules.coupon.repository.CouponRepository;
+import com.ecommerce.backend.modules.order.repository.OrderRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -22,6 +26,7 @@ public class CustomerCouponServiceImpl implements CustomerCouponService {
     private final CouponRepository couponRepository;
     private final CollectedCouponRepository collectedRepository;
     private final UserRepository userRepository;
+    private final OrderRepository orderRepository;
 
     @Override
     public List<CustomerCouponResponse> getAvailableCoupons() {
@@ -36,8 +41,16 @@ public class CustomerCouponServiceImpl implements CustomerCouponService {
     @Override
     public List<CustomerCouponResponse> getCollectedCoupons(Long userId) {
         Instant now = Instant.now();
+        Set<String> usedCodes = orderRepository != null
+                ? new HashSet<>(orderRepository.findUsedCouponCodesByUserId(userId))
+                : Set.of();
         return collectedRepository.findByUserIdOrderByCollectedAtDesc(userId).stream()
-                .map(saved -> toResponse(saved.getCoupon(), saved.getCollectedAt(), now)).toList();
+                .map(saved -> {
+                    Coupon coupon = saved.getCoupon();
+                    boolean used = coupon.getCode() != null
+                            && usedCodes.contains(coupon.getCode().trim().toUpperCase(Locale.ROOT));
+                    return toResponse(coupon, saved.getCollectedAt(), now, used);
+                }).toList();
     }
 
     @Override
@@ -71,11 +84,17 @@ public class CustomerCouponServiceImpl implements CustomerCouponService {
     }
 
     private CustomerCouponResponse toResponse(Coupon coupon, Instant collectedAt, Instant now) {
+        return toResponse(coupon, collectedAt, now, false);
+    }
+
+    private CustomerCouponResponse toResponse(Coupon coupon, Instant collectedAt, Instant now, boolean usedByCurrentUser) {
         return CustomerCouponResponse.builder()
                 .id(coupon.getId()).code(coupon.getCode())
                 .discountType(coupon.getDiscountType()).discountValue(coupon.getDiscountValue())
                 .minOrderValue(coupon.getMinOrderValue()).startDate(coupon.getStartDate()).endDate(coupon.getEndDate())
                 .available(isAvailable(coupon, now))
+                .usedByCurrentUser(usedByCurrentUser)
+                .usageLimitPerUser(coupon.getUsageLimitPerUser())
                 .remainingUses(coupon.getUsageLimit() == null ? null : Math.max(0, coupon.getUsageLimit() - usedCount(coupon)))
                 .collectedAt(collectedAt).build();
     }

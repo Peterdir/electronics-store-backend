@@ -12,8 +12,10 @@ import com.ecommerce.backend.modules.auth.enums.Role;
 import com.ecommerce.backend.modules.auth.enums.UserStatus;
 import com.ecommerce.backend.modules.auth.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -21,12 +23,16 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
 
+    public static final String USER_BLOCKED_KEY_PREFIX = "user_blocked:";
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final StringRedisTemplate redisTemplate;
 
     @Override
     @Transactional(readOnly = true)
@@ -56,10 +62,27 @@ public class UserServiceImpl implements UserService {
         user.setStatus(status);
 
         userRepository.save(user);
+        syncBlockedStatusInRedis(id, status);
 
         return status == UserStatus.INACTIVE
                 ? "User account locked successfully."
                 : "User account unlocked successfully.";
+    }
+
+    private void syncBlockedStatusInRedis(Long userId, UserStatus status) {
+        if (redisTemplate == null) {
+            return;
+        }
+        String key = USER_BLOCKED_KEY_PREFIX + userId;
+        try {
+            if (status == UserStatus.INACTIVE) {
+                redisTemplate.opsForValue().set(key, "1");
+            } else {
+                redisTemplate.delete(key);
+            }
+        } catch (Exception ex) {
+            log.warn("Could not sync blocked user status in Redis for user {}: {}", userId, ex.getMessage());
+        }
     }
 
     @Override

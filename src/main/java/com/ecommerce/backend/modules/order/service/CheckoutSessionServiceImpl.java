@@ -24,6 +24,7 @@ import com.ecommerce.backend.modules.order.entity.CheckoutSessionItem;
 import com.ecommerce.backend.modules.order.enums.CheckoutSessionSource;
 import com.ecommerce.backend.modules.order.enums.CheckoutSessionStatus;
 import com.ecommerce.backend.modules.order.repository.CheckoutSessionRepository;
+import com.ecommerce.backend.modules.order.repository.OrderRepository;
 import com.ecommerce.backend.modules.product.entity.ProductVariant;
 import com.ecommerce.backend.modules.product.repository.ProductVariantRepository;
 import lombok.RequiredArgsConstructor;
@@ -56,6 +57,7 @@ public class CheckoutSessionServiceImpl implements CheckoutSessionService {
     private final ProductVariantRepository productVariantRepository;
     private final InventoryRepository inventoryRepository;
     private final CouponRepository couponRepository;
+    private final OrderRepository orderRepository;
     private final StringRedisTemplate redisTemplate;
     private final CheckoutReservationProperties properties;
 
@@ -252,6 +254,13 @@ public class CheckoutSessionServiceImpl implements CheckoutSessionService {
             } else {
                 Coupon coupon = couponOpt.get();
                 Optional<String> validationError = CheckoutPricingCalculator.validateCoupon(coupon, subtotal, now);
+                if (validationError.isEmpty() && userId != null && orderRepository != null) {
+                    int perUserLimit = coupon.getUsageLimitPerUser() != null ? coupon.getUsageLimitPerUser() : 1;
+                    if (perUserLimit > 0
+                            && orderRepository.countNonCancelledByUserIdAndCouponCode(userId, coupon.getCode()) >= perUserLimit) {
+                        validationError = Optional.of("Bạn đã sử dụng hết số lượt cho phép của mã giảm giá này.");
+                    }
+                }
                 if (validationError.isPresent()) {
                     couponValid = false;
                     couponMessage = validationError.get();

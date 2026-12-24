@@ -381,15 +381,11 @@ class ReviewServiceImplTest {
         }
 
         @Test
-        @DisplayName("Should recalculate product averageRating after creating review")
+        @DisplayName("Should atomically recalculate product averageRating after creating review")
         void createReview_RecalculatesProductAverageRating() {
-            when(reviews.getAverageRatingByProductId(2L)).thenReturn(4.5);
-            when(products.findById(2L)).thenReturn(Optional.of(product));
-
             service.createReview(1L, request, null);
 
-            assertEquals(4.5, product.getAverageRating());
-            verify(products).save(product);
+            verify(products).recalculateAverageRating(2L);
         }
     }
 
@@ -427,19 +423,16 @@ class ReviewServiceImplTest {
         }
 
         @Test
-        @DisplayName("Should soft-delete review and reset product averageRating to 0.0 when no reviews remain")
+        @DisplayName("Should soft-delete review and atomically recalculate product averageRating")
         void deleteReview_SuccessAndFailures() {
             Review existing = Review.builder().id(5L).user(user).product(product).isDeleted(false).build();
             when(reviews.findActiveByIdForUpdate(5L)).thenReturn(Optional.of(existing));
-            when(reviews.getAverageRatingByProductId(2L)).thenReturn(null);
-            when(products.findById(2L)).thenReturn(Optional.of(product));
 
             service.deleteReview(1L, 5L);
 
             assertTrue(existing.isDeleted());
-            assertEquals(0.0, product.getAverageRating());
             verify(reviews).save(existing);
-            verify(products).save(product);
+            verify(products).recalculateAverageRating(2L);
 
             assertThrows(AccessDeniedException.class, () -> service.deleteReview(99L, 5L));
             when(reviews.findActiveByIdForUpdate(999L)).thenReturn(Optional.empty());
@@ -479,22 +472,22 @@ class ReviewServiceImplTest {
         }
 
         @Test
-        @DisplayName("Should toggle review visibility and reject missing or deleted reviews")
+        @DisplayName("Should lock and toggle review visibility and reject missing or deleted reviews")
         void toggleReviewVisibility_SuccessAndFailures() {
             Review active = Review.builder().id(20L).product(product).isHidden(false).isDeleted(false).build();
-            when(reviews.findById(20L)).thenReturn(Optional.of(active));
+            when(reviews.findActiveByIdForUpdate(20L)).thenReturn(Optional.of(active));
 
             service.toggleReviewVisibility(20L);
             assertTrue(active.isHidden());
             service.toggleReviewVisibility(20L);
             assertFalse(active.isHidden());
             verify(reviews, times(2)).save(active);
+            verify(products, times(2)).recalculateAverageRating(2L);
 
-            Review deleted = Review.builder().id(21L).isDeleted(true).build();
-            when(reviews.findById(21L)).thenReturn(Optional.of(deleted));
+            when(reviews.findActiveByIdForUpdate(21L)).thenReturn(Optional.empty());
             assertThrows(ResourceNotFoundException.class, () -> service.toggleReviewVisibility(21L));
 
-            when(reviews.findById(999L)).thenReturn(Optional.empty());
+            when(reviews.findActiveByIdForUpdate(999L)).thenReturn(Optional.empty());
             assertThrows(ResourceNotFoundException.class, () -> service.toggleReviewVisibility(999L));
         }
 
