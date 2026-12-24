@@ -27,7 +27,12 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.time.Instant;
@@ -81,6 +86,18 @@ public class OrderAdminServiceImpl implements OrderAdminService {
         boolean isPaid = order.getPaymentStatus() == PaymentStatus.PAID;
 
         if (isCancelled) {
+            ensureCanCancelViaStatusUpdate();
+        }
+
+        if (order.getPaymentMethod() == PaymentMethod.VNPAY
+                && order.getPaymentStatus() != PaymentStatus.PAID
+                && (newStatus == OrderStatus.PROCESSING
+                    || newStatus == OrderStatus.SHIPPED
+                    || newStatus == OrderStatus.DELIVERED)) {
+            throw new BadRequestException("Cannot process or ship an unpaid VNPay order.");
+        }
+
+        if (isCancelled) {
             restoreInventory(order, "Order status updated to CANCELLED by Admin");
             restoreCouponUsage(order);
             order.setCancelReason("Cancelled by Admin via status update");
@@ -108,7 +125,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
         orderNotificationService.enqueueGuestUpdate(updatedOrder);
 
         if (isCancelled && order.getUser() != null && order.getUser().getEmail() != null) {
-            mailService.sendOrderCancellationEmail(
+            sendCancellationEmailAfterCommit(
                     order.getUser().getEmail(),
                     order.getId(),
                     order.getCancelReason()
@@ -167,7 +184,7 @@ public class OrderAdminServiceImpl implements OrderAdminService {
         orderNotificationService.enqueueGuestUpdate(updatedOrder);
 
         if (order.getUser() != null && order.getUser().getEmail() != null) {
-            mailService.sendOrderCancellationEmail(
+            sendCancellationEmailAfterCommit(
                     order.getUser().getEmail(),
                     order.getId(),
                     request.getReason()
@@ -181,6 +198,50 @@ public class OrderAdminServiceImpl implements OrderAdminService {
             response = response.toBuilder().message("Order cancelled successfully.").build();
         }
         return response;
+    }
+
+    @Override
+    @Transactional
+    public OrderDetailAdminResponse confirmRefund(Long orderId) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("This order no longer exists or its status has been changed. Data is being updated."));
+
+        if (order.getPaymentStatus() != PaymentStatus.PENDING_REFUND) {
+            throw new BadRequestException("Only orders with PENDING_REFUND payment status can be confirmed as refunded.");
+        }
+
+        order.setPaymentStatus(PaymentStatus.REFUNDED);
+        Order updatedOrder = orderRepository.save(order);
+        orderNotificationService.enqueueGuestUpdate(updatedOrder);
+
+        return mapToOrderDetailResponse(updatedOrder).toBuilder()
+                .message("Refund confirmed successfully.")
+                .build();
+    }
+
+    private void ensureCanCancelViaStatusUpdate() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getAuthorities() == null || auth.getAuthorities().isEmpty()) {
+            return;
+        }
+        boolean isAdminOrManager = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_MANAGER".equals(a.getAuthority()));
+        if (!isAdminOrManager) {
+            throw new AccessDeniedException("Only ADMIN or MANAGER can cancel orders.");
+        }
+    }
+
+    private void sendCancellationEmailAfterCommit(String email, Long orderId, String reason) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    mailService.sendOrderCancellationEmail(email, orderId, reason);
+                }
+            });
+        } else {
+            mailService.sendOrderCancellationEmail(email, orderId, reason);
+        }
     }
 
     private void restoreInventory(Order order, String reason) {

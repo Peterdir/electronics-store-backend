@@ -3,6 +3,7 @@ package com.ecommerce.backend.modules.order.repository;
 import com.ecommerce.backend.modules.dashboard.dto.response.OrderStatusStatResponse;
 import com.ecommerce.backend.modules.order.entity.Order;
 import com.ecommerce.backend.modules.order.enums.OrderStatus;
+import com.ecommerce.backend.modules.order.enums.PaymentMethod;
 import com.ecommerce.backend.modules.order.enums.PaymentStatus;
 import com.ecommerce.backend.modules.returnrequest.enums.ReturnStatus;
 import jakarta.persistence.LockModeType;
@@ -126,13 +127,59 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             Pageable pageable
     );
 
+    List<Order> findTop50ByPaymentMethodAndPaymentStatusAndOrderStatusAndPaymentDueAtLessThanEqualOrderByPaymentDueAtAsc(
+            PaymentMethod paymentMethod,
+            PaymentStatus paymentStatus,
+            OrderStatus orderStatus,
+            Instant now
+    );
+
     @Query("""
-        SELECT COALESCE(SUM(o.totalPrice), 0)
+        SELECT COUNT(o) FROM Order o
+        WHERE o.user.id = :userId
+          AND LOWER(TRIM(o.couponCode)) = LOWER(TRIM(:couponCode))
+          AND o.orderStatus <> com.ecommerce.backend.modules.order.enums.OrderStatus.CANCELLED
+    """)
+    long countNonCancelledByUserIdAndCouponCode(@Param("userId") Long userId, @Param("couponCode") String couponCode);
+
+    @Query("""
+        SELECT COUNT(o) FROM Order o
+        WHERE LOWER(TRIM(o.contactEmail)) = LOWER(TRIM(:contactEmail))
+          AND LOWER(TRIM(o.couponCode)) = LOWER(TRIM(:couponCode))
+          AND o.orderStatus <> com.ecommerce.backend.modules.order.enums.OrderStatus.CANCELLED
+    """)
+    long countNonCancelledByContactEmailAndCouponCode(
+            @Param("contactEmail") String contactEmail,
+            @Param("couponCode") String couponCode
+    );
+
+    @Query("""
+        SELECT DISTINCT UPPER(TRIM(o.couponCode)) FROM Order o
+        WHERE o.user.id = :userId
+          AND o.couponCode IS NOT NULL
+          AND TRIM(o.couponCode) <> ''
+          AND o.orderStatus <> com.ecommerce.backend.modules.order.enums.OrderStatus.CANCELLED
+    """)
+    List<String> findUsedCouponCodesByUserId(@Param("userId") Long userId);
+
+    @Query("""
+        SELECT COALESCE(SUM(
+            o.totalPrice - COALESCE((
+                SELECT SUM(r.refundAmount)
+                FROM ReturnRequest r
+                WHERE r.order = o AND r.status = com.ecommerce.backend.modules.returnrequest.enums.ReturnStatus.APPROVED
+            ), 0)
+        ), 0)
         FROM Order o
         WHERE o.createdAt >= :startDate AND o.createdAt <= :endDate
-            AND (o.orderStatus = OrderStatus.DELIVERED
-            OR (o.paymentStatus = PaymentStatus.PAID
-            AND o.orderStatus NOT IN (OrderStatus.CANCELLED, OrderStatus.RETURNED)))
+            AND (o.orderStatus IN (
+                    com.ecommerce.backend.modules.order.enums.OrderStatus.DELIVERED,
+                    com.ecommerce.backend.modules.order.enums.OrderStatus.RETURN_REQUESTED,
+                    com.ecommerce.backend.modules.order.enums.OrderStatus.RETURNED,
+                    com.ecommerce.backend.modules.order.enums.OrderStatus.RETURN_REJECTED
+                )
+            OR (o.paymentStatus = com.ecommerce.backend.modules.order.enums.PaymentStatus.PAID
+                AND o.orderStatus <> com.ecommerce.backend.modules.order.enums.OrderStatus.CANCELLED))
     """)
     BigDecimal calculateTotalRevenue(@Param("startDate") Instant startDate, @Param("endDate") Instant endDate);
 
@@ -145,23 +192,23 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     @Query(value = """
         SELECT 
-            DATE_FORMAT(created_at, '%Y-%m-%d') AS orderDate,
+            DATE_FORMAT(o.created_at, '%Y-%m-%d') AS orderDate,
             COALESCE(SUM(
                 CASE 
-                    WHEN order_status = 'DELIVERED' 
-                        OR (
-                            payment_status = 'PAID' AND order_status NOT IN ('CANCELLED', 'RETURNED')
-                        ) 
-                        THEN total_price 
+                    WHEN o.order_status IN ('DELIVERED', 'RETURN_REQUESTED', 'RETURNED', 'RETURN_REJECTED')
+                        OR (o.payment_status = 'PAID' AND o.order_status <> 'CANCELLED')
+                        THEN GREATEST(0, o.total_price - COALESCE((
+                            SELECT SUM(r.refund_amount)
+                            FROM return_requests r
+                            WHERE r.order_id = o.id AND r.status = 'APPROVED'
+                        ), 0))
                         ELSE 0 
-                        END
-                ),
-                0) 
-            AS dailyRevenue,
-            COUNT(id) AS dailyOrders
-        FROM orders
-        WHERE created_at >= :startDate AND created_at <= :endDate
-        GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
+                END
+            ), 0) AS dailyRevenue,
+            COUNT(o.id) AS dailyOrders
+        FROM orders o
+        WHERE o.created_at >= :startDate AND o.created_at <= :endDate
+        GROUP BY DATE_FORMAT(o.created_at, '%Y-%m-%d')
         ORDER BY orderDate ASC
     """, nativeQuery = true)
     List<Object[]> getDailyRevenueAndOrders(@Param("startDate") Instant startDate, @Param("endDate") Instant endDate);
@@ -176,17 +223,23 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     @Query(value = """
         SELECT 
-            DATE_FORMAT(created_at, '%Y-%m-%d') AS reportDate,
-            COUNT(id) AS totalOrders,
-            COALESCE(SUM(subtotal), 0) AS grossRevenue,
-            COALESCE(SUM(discount_amount), 0) AS discountAmount,
-            COALESCE(SUM(shipping_fee), 0) AS shippingFee,
-            COALESCE(SUM(total_price), 0) AS netRevenue
-        FROM orders
-        WHERE created_at >= :startDate AND created_at <= :endDate
-            AND (order_status = 'DELIVERED' 
-                OR (payment_status = 'PAID' AND order_status NOT IN ('CANCELLED', 'RETURNED')))
-        GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
+            DATE_FORMAT(o.created_at, '%Y-%m-%d') AS reportDate,
+            COUNT(o.id) AS totalOrders,
+            COALESCE(SUM(o.subtotal), 0) AS grossRevenue,
+            COALESCE(SUM(o.discount_amount), 0) AS discountAmount,
+            COALESCE(SUM(o.shipping_fee), 0) AS shippingFee,
+            COALESCE(SUM(
+                GREATEST(0, o.total_price - COALESCE((
+                    SELECT SUM(r.refund_amount)
+                    FROM return_requests r
+                    WHERE r.order_id = o.id AND r.status = 'APPROVED'
+                ), 0))
+            ), 0) AS netRevenue
+        FROM orders o
+        WHERE o.created_at >= :startDate AND o.created_at <= :endDate
+            AND (o.order_status IN ('DELIVERED', 'RETURN_REQUESTED', 'RETURNED', 'RETURN_REJECTED')
+                OR (o.payment_status = 'PAID' AND o.order_status <> 'CANCELLED'))
+        GROUP BY DATE_FORMAT(o.created_at, '%Y-%m-%d')
         ORDER BY reportDate ASC
     """, nativeQuery = true)
     List<Object[]> getDailyRevenueReportData(@Param("startDate") Instant startDate, @Param("endDate") Instant endDate);

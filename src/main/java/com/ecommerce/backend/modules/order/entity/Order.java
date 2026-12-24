@@ -69,6 +69,9 @@ public class Order {
     private Instant updatedAt;
     private Instant returnDeadline;
 
+    @Column(name = "payment_due_at")
+    private Instant paymentDueAt;
+
     public Instant getReturnDeadline() {
         if (returnDeadline != null) return returnDeadline;
         return updatedAt != null && orderStatus != null && orderStatus.hasBeenDelivered()

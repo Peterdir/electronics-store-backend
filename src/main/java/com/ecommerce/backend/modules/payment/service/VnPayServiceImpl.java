@@ -4,6 +4,8 @@ import com.ecommerce.backend.common.exception.BadRequestException;
 import com.ecommerce.backend.common.exception.ResourceNotFoundException;
 import com.ecommerce.backend.modules.payment.config.VnPayConfig;
 import com.ecommerce.backend.modules.order.entity.Order;
+import com.ecommerce.backend.modules.order.enums.OrderStatus;
+import com.ecommerce.backend.modules.order.enums.PaymentMethod;
 import com.ecommerce.backend.modules.order.enums.PaymentStatus;
 import com.ecommerce.backend.modules.order.repository.OrderRepository;
 import com.ecommerce.backend.modules.payment.entity.TransactionLog;
@@ -20,6 +22,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -45,15 +48,36 @@ public class VnPayServiceImpl implements VnPayService{
             throw new BadRequestException("Order is already paid.");
         }
 
+        if (order.getOrderStatus() != null && order.getOrderStatus() != OrderStatus.PENDING) {
+            throw new BadRequestException("Order cannot be paid in its current status.");
+        }
+
+        if (order.getPaymentMethod() != null && order.getPaymentMethod() != PaymentMethod.VNPAY) {
+            throw new BadRequestException("Order payment method is not VNPAY.");
+        }
+
+        Instant nowInstant = Instant.now();
+        if (order.getPaymentDueAt() != null && !order.getPaymentDueAt().isAfter(nowInstant)) {
+            throw new BadRequestException("Payment window for this VNPay order has expired.");
+        }
+
         // VNPAY quy định vnp_amount = số tiền thanh toán * 100
         long amount = order.getTotalPrice().multiply(BigDecimal.valueOf(100)).longValue();
 
-        String vnpTxnRef = String.valueOf(orderId);
+        String vnpTxnRef = orderId + "_" + System.currentTimeMillis();
         String vnpIpAddr = getIpAddress(request);
 
-        ZonedDateTime now = ZonedDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        ZoneId vnZone = ZoneId.of("Asia/Ho_Chi_Minh");
+        ZonedDateTime now = ZonedDateTime.ofInstant(nowInstant, vnZone);
+        ZonedDateTime defaultExpire = now.plusMinutes(15);
+        ZonedDateTime effectiveExpire = order.getPaymentDueAt() != null
+                ? ZonedDateTime.ofInstant(order.getPaymentDueAt(), vnZone)
+                : defaultExpire;
+        if (effectiveExpire.isAfter(defaultExpire)) {
+            effectiveExpire = defaultExpire;
+        }
         String vnpCreateDate = now.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
-        String vnpExpireDate = now.plusMinutes(15).format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+        String vnpExpireDate = effectiveExpire.format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
 
         Map<String, String> vnpParams = new TreeMap<>();
         vnpParams.put("vnp_Version", "2.1.0");
@@ -148,6 +172,11 @@ public class VnPayServiceImpl implements VnPayService{
             result.put("success", true);
             result.put("message", "Payment successful!");
             result.put("orderId", orderId);
+        } else if (order.getPaymentStatus() == PaymentStatus.PENDING_REFUND) {
+            result.put("success", false);
+            result.put("message",
+                    "Payment was received after the order was cancelled. A refund will be processed.");
+            result.put("orderId", orderId);
         } else if ("24".equals(vnpParams.get("vnp_ResponseCode"))) {
             // Mã 24, khách hàng hủy thanh toán
             result.put("success", false);
@@ -199,7 +228,9 @@ public class VnPayServiceImpl implements VnPayService{
                 default -> { }
             }
 
-            if (verify.order().getPaymentStatus() == PaymentStatus.PAID) {
+            if (verify.order().getPaymentStatus() == PaymentStatus.PAID
+                    || verify.order().getPaymentStatus() == PaymentStatus.PENDING_REFUND
+                    || verify.order().getPaymentStatus() == PaymentStatus.REFUNDED) {
                 // VNPAY kết thúc luồng (đã xử lý rồi)
                 result.put("RspCode", "02");
                 result.put("Message", "Order already confirmed");
@@ -250,7 +281,7 @@ public class VnPayServiceImpl implements VnPayService{
         long orderId;
         long vnpAmount;
         try {
-            orderId = Long.parseLong(vnpParams.get("vnp_TxnRef"));
+            orderId = extractOrderIdFromTxnRef(vnpParams.get("vnp_TxnRef"));
             vnpAmount = Long.parseLong(vnpParams.get("vnp_Amount"));
         } catch (NumberFormatException e) {
             return new VerifyResult(VerifyStatus.INVALID_REQUEST, null, vnpParams);
@@ -270,11 +301,23 @@ public class VnPayServiceImpl implements VnPayService{
         return new VerifyResult(VerifyStatus.VALID, order, vnpParams);
     }
 
+    private long extractOrderIdFromTxnRef(String txnRef) {
+        if (txnRef == null || txnRef.isBlank()) {
+            throw new NumberFormatException("Missing vnp_TxnRef");
+        }
+        int separator = txnRef.indexOf('_');
+        String rawOrderId = separator > 0 ? txnRef.substring(0, separator) : txnRef;
+        return Long.parseLong(rawOrderId);
+    }
+
     /**
-     * Xử lý idempotent: đơn đã PAID thì bỏ qua, callback trùng thì không ghi log lại.
+     * Xử lý idempotent: đơn đã PAID/PENDING_REFUND/REFUNDED thì bỏ qua, callback trùng thì không ghi log lại.
+     * Nếu tiền VNPAY báo về muộn sau khi đơn đã bị CANCELLED -> chuyển PENDING_REFUND để Admin hoàn tiền.
      */
     private void processPayment(Order order, Map<String, String> vnpParams) {
-        if (order.getPaymentStatus() == PaymentStatus.PAID) {
+        if (order.getPaymentStatus() == PaymentStatus.PAID
+                || order.getPaymentStatus() == PaymentStatus.PENDING_REFUND
+                || order.getPaymentStatus() == PaymentStatus.REFUNDED) {
             return;
         }
 
@@ -293,7 +336,12 @@ public class VnPayServiceImpl implements VnPayService{
         }
 
         if (success) {
-            order.setPaymentStatus(PaymentStatus.PAID);
+            if (order.getOrderStatus() == OrderStatus.CANCELLED) {
+                log.warn("Late VNPAY payment received for already CANCELLED order #{}. Marking PENDING_REFUND.", order.getId());
+                order.setPaymentStatus(PaymentStatus.PENDING_REFUND);
+            } else {
+                order.setPaymentStatus(PaymentStatus.PAID);
+            }
             orderRepository.save(order);
             orderNotificationService.enqueueGuestUpdate(order);
         }

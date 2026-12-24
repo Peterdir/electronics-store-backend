@@ -43,6 +43,9 @@ public class ReturnRequest {
     @Column(nullable = false)
     private ReturnStatus status;
 
+    @Column(name = "refund_amount", precision = 19, scale = 2)
+    private java.math.BigDecimal refundAmount;
+
     @ElementCollection
     @CollectionTable(name = "return_request_images", joinColumns = @JoinColumn(name = "return_request_id"))
     @OrderColumn(name = "display_order")

@@ -21,6 +21,7 @@ public class ReturnRequestMapper {
                 .description(returnRequest.getDescription())
                 .adminNote(returnRequest.getAdminNote())
                 .status(returnRequest.getStatus())
+                .refundAmount(returnRequest.getRefundAmount())
                 .imageUrls(returnRequest.getImageUrls())
                 .createdAt(returnRequest.getCreatedAt())
                 .updatedAt(returnRequest.getUpdatedAt())

@@ -61,4 +61,10 @@ public class AdminOrderController {
     ) {
         return ResponseEntity.ok(orderAdminService.cancelOrder(id, request));
     }
+
+    @PutMapping("/{id}/confirm-refund")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
+    public ResponseEntity<OrderDetailAdminResponse> confirmRefund(@PathVariable Long id) {
+        return ResponseEntity.ok(orderAdminService.confirmRefund(id));
+    }
 }

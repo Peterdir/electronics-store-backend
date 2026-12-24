@@ -19,4 +19,6 @@ public interface OrderAdminService {
 
     OrderDetailAdminResponse cancelOrder(Long userId, CancelOrderRequest request);
     OrderDetailAdminResponse cancelOrder(Long orderId, CancelOrderRequest request, String actor);
+
+    OrderDetailAdminResponse confirmRefund(Long orderId);
 }

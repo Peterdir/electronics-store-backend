@@ -34,6 +34,8 @@ public class ReturnRequestResponse {
     private String adminNote;
     
     private ReturnStatus status;
+
+    private java.math.BigDecimal refundAmount;
     
     private List<String> imageUrls;
     

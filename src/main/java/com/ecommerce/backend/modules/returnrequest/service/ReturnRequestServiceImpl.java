@@ -8,10 +8,15 @@ import com.ecommerce.backend.common.utils.FileValidator;
 import com.ecommerce.backend.config.CacheNames;
 import com.ecommerce.backend.modules.auth.entity.User;
 import com.ecommerce.backend.modules.auth.repository.UserRepository;
-import com.ecommerce.backend.modules.inventory.entity.Inventory;
+import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
+import com.ecommerce.backend.modules.inventory.entity.InventoryHistory;
+import com.ecommerce.backend.modules.inventory.enums.InventoryAction;
+import com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository;
+import com.ecommerce.backend.modules.inventory.repository.InventoryRepository;
 import com.ecommerce.backend.modules.order.entity.Order;
 import com.ecommerce.backend.modules.order.entity.OrderItem;
 import com.ecommerce.backend.modules.order.enums.OrderStatus;
+import com.ecommerce.backend.modules.order.enums.PaymentStatus;
 import com.ecommerce.backend.modules.order.repository.OrderItemRepository;
 import com.ecommerce.backend.modules.order.repository.OrderRepository;
 import com.ecommerce.backend.modules.product.entity.ProductVariant;
@@ -33,6 +38,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,6 +53,8 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     private final OrderItemRepository orderItemRepository;
     private final OrderRepository orderRepository;
     private final UserRepository userRepository;
+    private final InventoryRepository inventoryRepository;
+    private final InventoryHistoryRepository inventoryHistoryRepository;
     private final FileStorageService fileStorageService;
     private final ReturnRequestMapper returnRequestMapper;
 
@@ -149,8 +158,34 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
             returnRequest.setStatus(ReturnStatus.APPROVED);
 
             ProductVariant variant = returnRequest.getOrderItem().getProductVariant();
-            Inventory inventory = variant.getInventory();
-            inventory.setQuantity(inventory.getQuantity() + returnRequest.getQuantity());
+            if (variant == null || variant.getId() == null) {
+                throw new IllegalStateException("Return request item missing product variant.");
+            }
+
+            Instant now = Instant.now();
+            int updated = inventoryRepository.addStock(variant.getId(), returnRequest.getQuantity(), now);
+            if (updated != 1) {
+                throw new IllegalStateException("Missing inventory when restocking variant: " + variant.getId());
+            }
+
+            StockBalanceProjection balance = inventoryRepository.findStockBalance(variant.getId())
+                    .orElseThrow(() -> new IllegalStateException("Missing inventory after restock: " + variant.getId()));
+
+            inventoryHistoryRepository.save(InventoryHistory.builder()
+                    .inventory(balance.getInventory())
+                    .action(InventoryAction.ADD)
+                    .quantityChanged(Long.valueOf(returnRequest.getQuantity()))
+                    .finalStock(balance.getRemaining())
+                    .reason("Restocked from approved return request #" + returnRequest.getId())
+                    .performedBy("Admin")
+                    .createdAt(now)
+                    .build());
+
+            BigDecimal refundAmount = calculateRefundAmount(order, returnRequest);
+            returnRequest.setRefundAmount(refundAmount);
+            if (order.getPaymentStatus() == PaymentStatus.PAID && refundAmount.compareTo(BigDecimal.ZERO) > 0) {
+                order.setPaymentStatus(PaymentStatus.PENDING_REFUND);
+            }
 
         } else if (request.getStatus() == ReturnStatus.REJECTED) {
             if (request.getRejectReason() == null || request.getRejectReason().trim().isEmpty()) {
@@ -164,5 +199,43 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
 
         order.setOrderStatus(order.getEffectiveOrderStatus());
         return returnRequestMapper.toResponse(returnRequestRepository.save(returnRequest));
+    }
+
+    private BigDecimal calculateRefundAmount(Order order, ReturnRequest currentRequest) {
+        OrderItem item = currentRequest.getOrderItem();
+        BigDecimal unitPrice = item != null && item.getUnitPrice() != null ? item.getUnitPrice() : BigDecimal.ZERO;
+        int qty = currentRequest.getQuantity() != null ? currentRequest.getQuantity() : 0;
+        if (qty <= 0 || unitPrice.compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+
+        BigDecimal lineGross = unitPrice.multiply(BigDecimal.valueOf(qty));
+        BigDecimal orderSubtotal = order.getSubtotal() != null ? order.getSubtotal() : BigDecimal.ZERO;
+        BigDecimal orderDiscount = order.getDiscountAmount() != null ? order.getDiscountAmount() : BigDecimal.ZERO;
+        BigDecimal netItemsTotal = orderSubtotal.subtract(orderDiscount).max(BigDecimal.ZERO);
+
+        BigDecimal proportional;
+        if (orderSubtotal.compareTo(BigDecimal.ZERO) > 0) {
+            proportional = lineGross.multiply(netItemsTotal)
+                    .divide(orderSubtotal, 0, RoundingMode.HALF_UP);
+        } else {
+            proportional = lineGross;
+        }
+
+        BigDecimal alreadyRefunded = order.getReturnRequests() == null
+                ? BigDecimal.ZERO
+                : order.getReturnRequests().stream()
+                        .filter(r -> r != currentRequest
+                                && (currentRequest.getId() == null || !currentRequest.getId().equals(r.getId()))
+                                && r.getStatus() == ReturnStatus.APPROVED
+                                && r.getRefundAmount() != null)
+                        .map(ReturnRequest::getRefundAmount)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal remainingCap = orderSubtotal.compareTo(BigDecimal.ZERO) > 0
+                ? netItemsTotal.subtract(alreadyRefunded).max(BigDecimal.ZERO)
+                : proportional;
+
+        return proportional.min(remainingCap).max(BigDecimal.ZERO);
     }
 }

@@ -55,6 +55,8 @@ class ReturnRequestServiceImplTest {
     @Mock private OrderItemRepository orderItemRepository;
     @Mock private OrderRepository orderRepository;
     @Mock private UserRepository userRepository;
+    @Mock private com.ecommerce.backend.modules.inventory.repository.InventoryRepository inventoryRepository;
+    @Mock private com.ecommerce.backend.modules.inventory.repository.InventoryHistoryRepository inventoryHistoryRepository;
     @Mock private FileStorageService fileStorageService;
     @Spy private ReturnRequestMapper returnRequestMapper = new ReturnRequestMapper();
     @InjectMocks private ReturnRequestServiceImpl service;
@@ -298,15 +300,19 @@ class ReturnRequestServiceImplTest {
         }
 
         @Test
-        @DisplayName("Should approve return request, restock inventory, and mark order RETURNED")
+        @DisplayName("Should approve return request, atomically restock inventory, log history, calculate proportional refund, and mark order RETURNED")
         void processReturnRequest_Approve_RestocksInventoryAndUpdatesOrder() {
             Order order = orderRepository.findByIdForUpdate(10L).orElseThrow();
             order.setOrderStatus(OrderStatus.RETURN_REQUESTED);
+            order.setSubtotal(new java.math.BigDecimal("1000000"));
+            order.setDiscountAmount(new java.math.BigDecimal("100000"));
+            order.setPaymentStatus(com.ecommerce.backend.modules.order.enums.PaymentStatus.PAID);
 
             Inventory inventory = Inventory.builder().id(300L).quantity(5L).build();
             ProductVariant variant = ProductVariant.builder().id(400L).inventory(inventory).build();
             OrderItem item = orderItemRepository.findById(100L).orElseThrow();
             item.setProductVariant(variant);
+            item.setUnitPrice(new java.math.BigDecimal("250000"));
 
             ReturnRequest req = ReturnRequest.builder()
                     .id(200L)
@@ -318,6 +324,11 @@ class ReturnRequestServiceImplTest {
             order.getReturnRequests().add(req);
 
             when(returnRequestRepository.findByIdForUpdate(200L)).thenReturn(Optional.of(req));
+            when(inventoryRepository.addStock(eq(400L), eq(2L), any(Instant.class))).thenReturn(1);
+            var balance = mock(com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection.class);
+            when(balance.getInventory()).thenReturn(inventory);
+            when(balance.getRemaining()).thenReturn(7L);
+            when(inventoryRepository.findStockBalance(400L)).thenReturn(Optional.of(balance));
             when(returnRequestRepository.save(any(ReturnRequest.class)))
                     .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -327,8 +338,12 @@ class ReturnRequestServiceImplTest {
             ReturnRequestResponse response = service.processReturnRequest(200L, decision);
 
             assertThat(response.getStatus()).isEqualTo(ReturnStatus.APPROVED);
-            assertThat(inventory.getQuantity()).isEqualTo(7L);
+            // 2 * 250,000 * (900,000 / 1,000,000) = 450,000
+            assertThat(response.getRefundAmount()).isEqualByComparingTo("450000");
             assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.RETURNED);
+            assertThat(order.getPaymentStatus()).isEqualTo(com.ecommerce.backend.modules.order.enums.PaymentStatus.PENDING_REFUND);
+            verify(inventoryRepository).addStock(eq(400L), eq(2L), any(Instant.class));
+            verify(inventoryHistoryRepository).save(any());
         }
 
         @Test
