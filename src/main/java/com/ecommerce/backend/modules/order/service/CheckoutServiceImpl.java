@@ -11,7 +11,6 @@ import com.ecommerce.backend.modules.cart.entity.Cart;
 import com.ecommerce.backend.modules.cart.entity.CartItem;
 import com.ecommerce.backend.modules.cart.repository.CartRepository;
 import com.ecommerce.backend.modules.coupon.entity.Coupon;
-import com.ecommerce.backend.modules.coupon.enums.DiscountType;
 import com.ecommerce.backend.modules.coupon.repository.CouponRepository;
 import com.ecommerce.backend.modules.inventory.entity.Inventory;
 import com.ecommerce.backend.modules.inventory.dto.internal.StockBalanceProjection;
@@ -23,14 +22,18 @@ import com.ecommerce.backend.modules.order.dto.request.CheckoutItem;
 import com.ecommerce.backend.modules.order.dto.request.CheckoutRequest;
 import com.ecommerce.backend.modules.order.dto.response.CheckoutResponse;
 import com.ecommerce.backend.modules.order.dto.response.OrderItemResponse;
+import com.ecommerce.backend.modules.order.entity.CheckoutSession;
+import com.ecommerce.backend.modules.order.entity.CheckoutSessionItem;
 import com.ecommerce.backend.modules.order.entity.Order;
 import com.ecommerce.backend.modules.order.entity.OrderItem;
+import com.ecommerce.backend.modules.order.enums.CheckoutSessionSource;
+import com.ecommerce.backend.modules.order.enums.CheckoutSessionStatus;
 import com.ecommerce.backend.modules.order.enums.OrderStatus;
 import com.ecommerce.backend.modules.order.enums.PaymentMethod;
 import com.ecommerce.backend.modules.order.enums.PaymentStatus;
+import com.ecommerce.backend.modules.order.repository.CheckoutSessionRepository;
 import com.ecommerce.backend.modules.order.repository.OrderRepository;
 import com.ecommerce.backend.modules.product.entity.ProductVariant;
-import com.ecommerce.backend.modules.product.enums.ProductStatus;
 import com.ecommerce.backend.modules.product.repository.ProductVariantRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
@@ -40,7 +43,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -63,14 +65,24 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final CouponRepository couponRepository;
     private final OrderRepository orderRepository;
     private final OrderNotificationService orderNotificationService;
-
-    private static final BigDecimal STANDARD_SHIPPING_FEE = new BigDecimal("30000");
-    private static final BigDecimal EXPRESS_SHIPPING_FEE = new BigDecimal("55000");
+    private final CheckoutSessionRepository checkoutSessionRepository;
 
     @Override
     @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     @Transactional
     public CheckoutResponse placeOrder(Long userId, CheckoutRequest request) {
+        return placeOrder(userId, request, request.getIdempotencyKey());
+    }
+
+    @Override
+    @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
+    @Transactional
+    public CheckoutResponse placeOrder(Long userId, CheckoutRequest request, String idempotencyKey) {
+        String effectiveIdempotencyKey = resolveIdempotencyKey(idempotencyKey, request.getIdempotencyKey());
+
+        if (request.getCheckoutSessionId() != null) {
+            return placeOrderFromSession(userId, request, effectiveIdempotencyKey);
+        }
 
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found."));
@@ -113,7 +125,7 @@ public class CheckoutServiceImpl implements CheckoutService {
 
         Order savedOrder = orderRepository.save(order);
 
-        deductInventory(savedOrder, user.getFullName());
+        deductInventory(savedOrder, user.getFullName(), false);
 
         increaseCouponUsage(couponResult.coupon());
 
@@ -129,6 +141,19 @@ public class CheckoutServiceImpl implements CheckoutService {
     @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
     @Transactional
     public CheckoutResponse placeGuestOrder(CheckoutRequest request) {
+        return placeGuestOrder(request, null, request.getIdempotencyKey());
+    }
+
+    @Override
+    @CacheEvict(value = CacheNames.PRODUCT_DETAILS, allEntries = true)
+    @Transactional
+    public CheckoutResponse placeGuestOrder(CheckoutRequest request, String guestCheckoutToken, String idempotencyKey) {
+        String effectiveIdempotencyKey = resolveIdempotencyKey(idempotencyKey, request.getIdempotencyKey());
+
+        if (request.getCheckoutSessionId() != null) {
+            return placeGuestOrderFromSession(request, guestCheckoutToken, effectiveIdempotencyKey);
+        }
+
         if (!StringUtils.hasText(request.getContactEmail())) {
             throw new BadRequestException("Vui lòng nhập email để nhận và theo dõi đơn hàng.");
         }
@@ -166,12 +191,198 @@ public class CheckoutServiceImpl implements CheckoutService {
 
         Order savedOrder = orderRepository.save(order);
 
-        deductInventory(savedOrder, "Guest: " + shippingInfo.recipientName());
+        deductInventory(savedOrder, "Guest: " + shippingInfo.recipientName(), false);
 
         increaseCouponUsage(couponResult.coupon());
 
         orderNotificationService.enqueueGuestUpdate(savedOrder);
         return buildResponse(savedOrder, request.getPaymentMethod(), true);
+    }
+
+    private CheckoutResponse placeOrderFromSession(Long userId, CheckoutRequest request, String idempotencyKey) {
+        CheckoutSession session = checkoutSessionRepository.findByIdForUpdate(request.getCheckoutSessionId())
+                .orElseThrow(() -> new ResourceNotFoundException("Checkout session not found."));
+
+        if (session.getUserId() == null || !session.getUserId().equals(userId)) {
+            throw new AccessDeniedException("You do not have permission to use this checkout session.");
+        }
+
+        CheckoutResponse replayed = tryReplayConsumedSession(session, idempotencyKey);
+        if (replayed != null) {
+            return replayed;
+        }
+
+        Instant now = Instant.now();
+        ensureSessionActiveAndNotExpired(session, now);
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        ShippingInfo shippingInfo = resolveShippingAddress(request, userId);
+        BigDecimal shippingFee = calculateShippingFee(request.getShippingMethod());
+        OrderItemsResult itemsResult = buildOrderItemsFromSession(session);
+        CouponResult couponResult = applyCouponIfPresent(request.getCouponCode(), itemsResult.subtotal());
+        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
+
+        String contactEmail = StringUtils.hasText(request.getContactEmail())
+                ? request.getContactEmail().trim()
+                : user.getEmail();
+
+        Order order = buildOrder(user, shippingInfo, contactEmail, shippingFee,
+                couponResult, itemsResult, totalPrice, request.getPaymentMethod());
+
+        Order savedOrder = orderRepository.save(order);
+
+        deductInventory(savedOrder, user.getFullName(), true);
+        increaseCouponUsage(couponResult.coupon());
+
+        session.setStatus(CheckoutSessionStatus.CONSUMED);
+        session.setOrderId(savedOrder.getId());
+        session.setIdempotencyKey(idempotencyKey);
+        session.setUpdatedAt(now);
+        checkoutSessionRepository.save(session);
+
+        if (session.getSourceType() == CheckoutSessionSource.USER_CART) {
+            cartRepository.findByUserId(userId).ifPresent(cart -> {
+                if (cart.getItems() != null && !cart.getItems().isEmpty()) {
+                    cart.getItems().clear();
+                    cartRepository.save(cart);
+                }
+            });
+        }
+
+        return buildResponse(savedOrder, request.getPaymentMethod(), false);
+    }
+
+    private CheckoutResponse placeGuestOrderFromSession(
+            CheckoutRequest request,
+            String guestCheckoutToken,
+            String idempotencyKey
+    ) {
+        CheckoutSession session = checkoutSessionRepository.findByIdForUpdate(request.getCheckoutSessionId())
+                .orElseThrow(() -> new ResourceNotFoundException("Checkout session not found."));
+
+        if (session.getUserId() != null
+                || !StringUtils.hasText(guestCheckoutToken)
+                || session.getGuestTokenHash() == null
+                || !session.getGuestTokenHash().equals(CheckoutSessionTokens.sha256Hex(guestCheckoutToken.trim()))) {
+            throw new AccessDeniedException("Invalid guest checkout token.");
+        }
+
+        CheckoutResponse replayed = tryReplayConsumedSession(session, idempotencyKey);
+        if (replayed != null) {
+            return replayed;
+        }
+
+        Instant now = Instant.now();
+        ensureSessionActiveAndNotExpired(session, now);
+
+        if (!StringUtils.hasText(request.getContactEmail())) {
+            throw new BadRequestException("Vui lòng nhập email để nhận và theo dõi đơn hàng.");
+        }
+        validateShippingFields(request);
+        if (request.getAddressId() != null) {
+            throw new AccessDeniedException("Address book is only available for registered users.");
+        }
+
+        ShippingInfo shippingInfo = new ShippingInfo(
+                request.getRecipientName(),
+                request.getRecipientPhone(),
+                request.getShippingAddress()
+        );
+        BigDecimal shippingFee = calculateShippingFee(request.getShippingMethod());
+        OrderItemsResult itemsResult = buildOrderItemsFromSession(session);
+        CouponResult couponResult = applyCouponIfPresent(request.getCouponCode(), itemsResult.subtotal());
+        BigDecimal totalPrice = calculateTotalPrice(itemsResult.subtotal(), shippingFee, couponResult.discountAmount());
+
+        String contactEmail = request.getContactEmail().trim();
+
+        Order order = buildOrder(null, shippingInfo, contactEmail, shippingFee,
+                couponResult, itemsResult, totalPrice, request.getPaymentMethod());
+
+        Order savedOrder = orderRepository.save(order);
+
+        deductInventory(savedOrder, "Guest: " + shippingInfo.recipientName(), true);
+        increaseCouponUsage(couponResult.coupon());
+
+        session.setStatus(CheckoutSessionStatus.CONSUMED);
+        session.setOrderId(savedOrder.getId());
+        session.setIdempotencyKey(idempotencyKey);
+        session.setUpdatedAt(now);
+        checkoutSessionRepository.save(session);
+
+        orderNotificationService.enqueueGuestUpdate(savedOrder);
+        return buildResponse(savedOrder, request.getPaymentMethod(), true);
+    }
+
+    private CheckoutResponse tryReplayConsumedSession(CheckoutSession session, String idempotencyKey) {
+        if (session.getStatus() != CheckoutSessionStatus.CONSUMED) {
+            return null;
+        }
+        if (session.getOrderId() != null
+                && StringUtils.hasText(idempotencyKey)
+                && idempotencyKey.equals(session.getIdempotencyKey())) {
+            Order existingOrder = orderRepository.findById(session.getOrderId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Order not found for consumed checkout session."));
+            return buildResponse(existingOrder, existingOrder.getPaymentMethod(), existingOrder.getUser() == null);
+        }
+        throw new BadRequestException("This checkout session has already been used.");
+    }
+
+    private void ensureSessionActiveAndNotExpired(CheckoutSession session, Instant now) {
+        if (session.getStatus() != CheckoutSessionStatus.ACTIVE || !session.getExpiresAt().isAfter(now)) {
+            throw new BadRequestException("Checkout session has expired. Please reserve items again.");
+        }
+    }
+
+    private String resolveIdempotencyKey(String headerKey, String bodyKey) {
+        if (StringUtils.hasText(headerKey)) {
+            return headerKey.trim();
+        }
+        if (StringUtils.hasText(bodyKey)) {
+            return bodyKey.trim();
+        }
+        return null;
+    }
+
+    private OrderItemsResult buildOrderItemsFromSession(CheckoutSession session) {
+        if (session.getItems() == null || session.getItems().isEmpty()) {
+            throw new BadRequestException("Your cart is empty.");
+        }
+
+        BigDecimal subtotal = BigDecimal.ZERO;
+        List<OrderItem> orderItems = new ArrayList<>();
+
+        for (CheckoutSessionItem sessionItem : session.getItems()) {
+            ProductVariant productVariant = productVariantRepository.findById(sessionItem.getProductVariantId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Some items are out of stock. Please update your cart."));
+
+            if (!CheckoutPricingCalculator.isVariantPurchasable(productVariant)) {
+                throw new BadRequestException("Some items are out of stock. Please update your cart.");
+            }
+
+            BigDecimal unitPrice = sessionItem.getUnitPrice() != null ? sessionItem.getUnitPrice() : BigDecimal.ZERO;
+            BigDecimal itemSubtotal = unitPrice.multiply(BigDecimal.valueOf(sessionItem.getQuantity()));
+            subtotal = subtotal.add(itemSubtotal);
+
+            orderItems.add(OrderItem.builder()
+                    .productVariant(productVariant)
+                    .productName(sessionItem.getProductName() != null
+                            ? sessionItem.getProductName()
+                            : productVariant.getProduct().getName())
+                    .variantSku(sessionItem.getVariantSku() != null
+                            ? sessionItem.getVariantSku()
+                            : productVariant.getSku())
+                    .thumbnailUrl(sessionItem.getImageUrl() != null
+                            ? sessionItem.getImageUrl()
+                            : productVariant.getImageUrl())
+                    .unitPrice(unitPrice)
+                    .quantity(sessionItem.getQuantity())
+                    .subtotal(itemSubtotal)
+                    .build());
+        }
+
+        return new OrderItemsResult(orderItems, subtotal);
     }
 
 
@@ -235,12 +446,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     }
 
     private BigDecimal calculateShippingFee(String shippingMethod) {
-        if (shippingMethod == null) return STANDARD_SHIPPING_FEE;
-
-        return switch (shippingMethod.toUpperCase()) {
-            case "EXPRESS" -> EXPRESS_SHIPPING_FEE;
-            default -> STANDARD_SHIPPING_FEE;
-        };
+        return CheckoutPricingCalculator.calculateShippingFee(shippingMethod);
     }
 
     private OrderItemsResult buildOrderItemsFromDirectItems(List<CheckoutItem> items) {
@@ -260,16 +466,13 @@ public class CheckoutServiceImpl implements CheckoutService {
             ProductVariant productVariant = productVariantRepository.findById(variantId)
                     .orElseThrow(() -> new ResourceNotFoundException("Some items are out of stock. Please update your cart."));
 
-            if (productVariant.getProduct() == null ||
-                    productVariant.getProduct().getStatus() != ProductStatus.ACTIVE ||
-                    productVariant.getStatus() != ProductStatus.ACTIVE
-            ) {
+            if (!CheckoutPricingCalculator.isVariantPurchasable(productVariant)) {
                 throw new BadRequestException("Some items are out of stock. Please update your cart.");
             }
 
             Inventory inventory = inventoryRepository.findByProductVariantId(variantId)
                     .orElseThrow(() -> new BadRequestException("Some items are out of stock. Please update your cart."));
-            long currentStock = inventory.getQuantity() != null ? inventory.getQuantity() : 0L;
+            long currentStock = inventory.getAvailableQuantity();
             if (quantity > currentStock) {
                 throw new BadRequestException("Some items are out of stock. Please update your cart.");
             }
@@ -300,15 +503,13 @@ public class CheckoutServiceImpl implements CheckoutService {
         for (CartItem item : cart.getItems()) {
             ProductVariant productVariant = item.getProductVariant();
 
-            if (productVariant == null || productVariant.getProduct() == null ||
-                productVariant.getProduct().getStatus() != ProductStatus.ACTIVE ||
-                    productVariant.getStatus() != ProductStatus.ACTIVE) {
+            if (!CheckoutPricingCalculator.isVariantPurchasable(productVariant)) {
                 throw new BadRequestException("Some items are out of stock. Please update your cart.");
             }
 
             Inventory inventory = inventoryRepository.findByProductVariantId(productVariant.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("Some items are out of stock. Please update your cart."));
-            long currentStock = inventory.getQuantity() != null ? inventory.getQuantity() : 0L;
+            long currentStock = inventory.getAvailableQuantity();
             if (item.getQuantity() > currentStock) {
                 throw new BadRequestException("Some items are out of stock. Please update your cart.");
             }
@@ -340,50 +541,17 @@ public class CheckoutServiceImpl implements CheckoutService {
         Coupon coupon = couponRepository.findByCode(couponCode.trim())
                 .orElseThrow(() -> new ResourceNotFoundException("Invalid or expired voucher code."));
 
-        validateCoupon(coupon, subtotal);
+        CheckoutPricingCalculator.validateCoupon(coupon, subtotal, Instant.now())
+                .ifPresent(error -> {
+                    throw new BadRequestException(error);
+                });
 
-        BigDecimal discount = calculateDiscount(coupon, subtotal);
+        BigDecimal discount = CheckoutPricingCalculator.calculateDiscount(coupon, subtotal);
         return new CouponResult(coupon, coupon.getCode(), discount);
     }
 
-    private void validateCoupon(Coupon coupon, BigDecimal subtotal) {
-        if (!coupon.getIsActive()) {
-            throw new BadRequestException("Invalid or expired voucher code.");
-        }
-
-        Instant now = Instant.now();
-
-        if (coupon.getStartDate() != null && now.isBefore(coupon.getStartDate())) {
-            throw new BadRequestException("Invalid or expired voucher code.");
-        }
-
-        if (coupon.getEndDate() != null && now.isAfter(coupon.getEndDate())) {
-            throw new BadRequestException("Invalid or expired voucher code.");
-        }
-
-        int usedCount = coupon.getUsedCount() != null ? coupon.getUsedCount() : 0;
-        if (coupon.getUsageLimit() != null && usedCount >= coupon.getUsageLimit()) {
-            throw new BadRequestException("This voucher has reached its usage limit.");
-        }
-
-        if (coupon.getMinOrderValue() != null && subtotal.compareTo(coupon.getMinOrderValue()) < 0) {
-            throw new BadRequestException("Order value does not meet the minimum requirement.");
-        }
-    }
-
-    private BigDecimal calculateDiscount(Coupon coupon, BigDecimal subtotal) {
-        if (coupon.getDiscountType() != null && coupon.getDiscountType() == DiscountType.PERCENTAGE) {
-            return subtotal.multiply(BigDecimal.valueOf(coupon.getDiscountValue())).divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP);
-        }
-        else {
-            return BigDecimal.valueOf(coupon.getDiscountValue()).min(subtotal);
-        }
-    }
-
     private BigDecimal calculateTotalPrice(BigDecimal subtotal, BigDecimal shippingFee, BigDecimal discount) {
-        BigDecimal total = subtotal.add(shippingFee).subtract(discount);
-
-        return total.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : total;
+        return CheckoutPricingCalculator.calculateTotalPrice(subtotal, shippingFee, discount);
     }
 
     private Order buildOrder(
@@ -421,19 +589,22 @@ public class CheckoutServiceImpl implements CheckoutService {
         return order;
     }
 
-    private void deductInventory(Order order, String customerName) {
+    private void deductInventory(Order order, String customerName, boolean consumeReserved) {
         Map<Long, Integer> quantities = new TreeMap<>();
         for (OrderItem orderItem : order.getItems()) {
             quantities.merge(orderItem.getProductVariant().getId(), orderItem.getQuantity(), Integer::sum);
         }
 
         quantities.forEach((variantId, quantity) ->
-                deductSingleItem(variantId, order.getId(), quantity, customerName));
+                deductSingleItem(variantId, order.getId(), quantity, customerName, consumeReserved));
     }
 
-    private void deductSingleItem(Long variantId, Long orderId, int quantity, String customerName) {
+    private void deductSingleItem(Long variantId, Long orderId, int quantity, String customerName, boolean consumeReserved) {
         Instant now = Instant.now();
-        if (inventoryRepository.deductIfAvailable(variantId, quantity, now) != 1) {
+        int updated = consumeReserved
+                ? inventoryRepository.consumeReservedStock(variantId, quantity, now)
+                : inventoryRepository.deductIfAvailable(variantId, quantity, now);
+        if (updated != 1) {
             throw new BadRequestException("Some items are out of stock. Please update your cart.");
         }
 

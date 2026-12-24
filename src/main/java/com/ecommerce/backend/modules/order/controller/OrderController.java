@@ -1,5 +1,6 @@
 package com.ecommerce.backend.modules.order.controller;
 
+import com.ecommerce.backend.modules.order.constant.CheckoutHeaders;
 import com.ecommerce.backend.modules.order.dto.request.CancelOrderRequest;
 import com.ecommerce.backend.modules.order.dto.request.CheckoutRequest;
 import com.ecommerce.backend.modules.order.dto.response.*;
@@ -86,14 +87,20 @@ public class OrderController {
     @PostMapping("/checkout")
     public ResponseEntity<CheckoutResponse> checkout(
             @AuthenticationPrincipal Jwt jwt,
+            @RequestHeader(value = CheckoutHeaders.IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @RequestHeader(value = CheckoutHeaders.GUEST_CHECKOUT_TOKEN, required = false) String guestCheckoutToken,
             @Valid @RequestBody CheckoutRequest request
             ) {
+        String effectiveIdempotencyKey = (idempotencyKey != null && !idempotencyKey.isBlank())
+                ? idempotencyKey.trim()
+                : request.getIdempotencyKey();
+
         if (jwt != null) {
             Long userId = extractUserId(jwt);
-            return ResponseEntity.ok(checkoutService.placeOrder(userId, request));
+            return ResponseEntity.ok(checkoutService.placeOrder(userId, request, effectiveIdempotencyKey));
         }
         else {
-            return ResponseEntity.ok(checkoutService.placeGuestOrder(request));
+            return ResponseEntity.ok(checkoutService.placeGuestOrder(request, guestCheckoutToken, effectiveIdempotencyKey));
         }
     }
 }

@@ -22,10 +22,15 @@ import com.ecommerce.backend.modules.inventory.repository.InventoryRepository;
 import com.ecommerce.backend.modules.order.dto.request.CheckoutItem;
 import com.ecommerce.backend.modules.order.dto.request.CheckoutRequest;
 import com.ecommerce.backend.modules.order.dto.response.CheckoutResponse;
+import com.ecommerce.backend.modules.order.entity.CheckoutSession;
+import com.ecommerce.backend.modules.order.entity.CheckoutSessionItem;
 import com.ecommerce.backend.modules.order.entity.Order;
+import com.ecommerce.backend.modules.order.enums.CheckoutSessionSource;
+import com.ecommerce.backend.modules.order.enums.CheckoutSessionStatus;
 import com.ecommerce.backend.modules.order.enums.OrderStatus;
 import com.ecommerce.backend.modules.order.enums.PaymentMethod;
 import com.ecommerce.backend.modules.order.enums.PaymentStatus;
+import com.ecommerce.backend.modules.order.repository.CheckoutSessionRepository;
 import com.ecommerce.backend.modules.order.repository.OrderRepository;
 import com.ecommerce.backend.modules.product.entity.Product;
 import com.ecommerce.backend.modules.product.entity.ProductVariant;
@@ -96,6 +101,9 @@ class CheckoutServiceImplTest {
 
     @Mock
     private OrderNotificationService orderNotificationService;
+
+    @Mock
+    private CheckoutSessionRepository checkoutSessionRepository;
 
     @InjectMocks
     private CheckoutServiceImpl checkoutService;
@@ -719,6 +727,164 @@ class CheckoutServiceImplTest {
                     () -> checkoutService.placeOrder(1L, request));
             assertEquals("This voucher is no longer available or has reached its usage limit.", raceEx.getMessage());
             verify(cartRepository, never()).save(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("Session-Based Checkout & Idempotency Tests")
+    class SessionBasedCheckoutTests {
+
+        @Test
+        @DisplayName("Scenario 2: Consumes reserved stock, marks session CONSUMED, logs history, and clears USER_CART")
+        void placeOrder_FromActiveSession_ConsumesReservedStockAndClearsCart() {
+            CheckoutSession session = CheckoutSession.builder()
+                    .id(7001L)
+                    .userId(1L)
+                    .sourceType(CheckoutSessionSource.USER_CART)
+                    .status(CheckoutSessionStatus.ACTIVE)
+                    .expiresAt(Instant.now().plusSeconds(300))
+                    .items(List.of(CheckoutSessionItem.builder()
+                            .productVariantId(1001L)
+                            .quantity(2)
+                            .unitPrice(new BigDecimal("100000"))
+                            .productName("iPhone 16 Pro")
+                            .variantSku("IP16P-256-BLK")
+                            .imageUrl("/uploads/products/ip16.jpg")
+                            .build()))
+                    .build();
+
+            CheckoutRequest request = manualCodRequest();
+            request.setCheckoutSessionId(7001L);
+
+            when(checkoutSessionRepository.findByIdForUpdate(7001L)).thenReturn(Optional.of(session));
+            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(productVariantRepository.findById(1001L)).thenReturn(Optional.of(variant1));
+            when(inventoryRepository.consumeReservedStock(eq(1001L), eq(2L), any(Instant.class))).thenReturn(1);
+            var balance = mock(StockBalanceProjection.class);
+            when(balance.getInventory()).thenReturn(inventory1);
+            when(balance.getRemaining()).thenReturn(8L);
+            when(inventoryRepository.findStockBalance(1001L)).thenReturn(Optional.of(balance));
+            when(cartRepository.findByUserId(1L)).thenReturn(Optional.of(cart));
+            stubOrderSave();
+
+            CheckoutResponse response = checkoutService.placeOrder(1L, request, "idem-key-1");
+
+            assertEquals(999L, response.getOrderId());
+            assertEquals(CheckoutSessionStatus.CONSUMED, session.getStatus());
+            assertEquals(999L, session.getOrderId());
+            assertEquals("idem-key-1", session.getIdempotencyKey());
+            verify(inventoryRepository).consumeReservedStock(eq(1001L), eq(2L), any(Instant.class));
+            verify(inventoryRepository, never()).deductIfAvailable(anyLong(), anyLong(), any());
+            verify(inventoryHistoryRepository).save(any(InventoryHistory.class));
+            assertTrue(cart.getItems().isEmpty());
+        }
+
+        @Test
+        @DisplayName("Scenario 4: Retrying with same checkoutSessionId and Idempotency-Key returns existing order without duplicating")
+        void placeOrder_DuplicateIdempotencyKey_ReplaysExistingOrder() {
+            Order existingOrder = Order.builder()
+                    .id(999L)
+                    .user(user)
+                    .recipientName("Nguyen Van A")
+                    .recipientPhone("0901234567")
+                    .shippingAddress("456 Nguyen Hue, Quan 1")
+                    .subtotal(new BigDecimal("200000"))
+                    .shippingFee(new BigDecimal("30000"))
+                    .discountAmount(BigDecimal.ZERO)
+                    .totalPrice(new BigDecimal("230000"))
+                    .orderStatus(OrderStatus.PENDING)
+                    .paymentStatus(PaymentStatus.UNPAID)
+                    .paymentMethod(PaymentMethod.COD)
+                    .items(new ArrayList<>())
+                    .build();
+
+            CheckoutSession consumed = CheckoutSession.builder()
+                    .id(7002L)
+                    .userId(1L)
+                    .sourceType(CheckoutSessionSource.BUY_NOW)
+                    .status(CheckoutSessionStatus.CONSUMED)
+                    .orderId(999L)
+                    .idempotencyKey("idem-key-replay")
+                    .expiresAt(Instant.now().plusSeconds(100))
+                    .build();
+
+            CheckoutRequest request = manualCodRequest();
+            request.setCheckoutSessionId(7002L);
+
+            when(checkoutSessionRepository.findByIdForUpdate(7002L)).thenReturn(Optional.of(consumed));
+            when(orderRepository.findById(999L)).thenReturn(Optional.of(existingOrder));
+
+            CheckoutResponse replay = checkoutService.placeOrder(1L, request, "idem-key-replay");
+
+            assertEquals(999L, replay.getOrderId());
+            verify(orderRepository, never()).save(any());
+            verifyNoInteractions(inventoryRepository, couponRepository, inventoryHistoryRepository);
+        }
+
+        @Test
+        @DisplayName("Guest session checkout validates guest token and consumes reserved stock")
+        void placeGuestOrder_FromSession_ValidatesTokenAndConsumesStock() {
+            String rawToken = CheckoutSessionTokens.generateGuestToken();
+            CheckoutSession guestSession = CheckoutSession.builder()
+                    .id(7003L)
+                    .userId(null)
+                    .guestTokenHash(CheckoutSessionTokens.sha256Hex(rawToken))
+                    .sourceType(CheckoutSessionSource.GUEST_CART)
+                    .status(CheckoutSessionStatus.ACTIVE)
+                    .expiresAt(Instant.now().plusSeconds(300))
+                    .items(List.of(CheckoutSessionItem.builder()
+                            .productVariantId(1001L)
+                            .quantity(1)
+                            .unitPrice(new BigDecimal("100000"))
+                            .productName("iPhone 16 Pro")
+                            .variantSku("IP16P-256-BLK")
+                            .build()))
+                    .build();
+
+            CheckoutRequest request = manualCodRequest();
+            request.setContactEmail("guest@example.com");
+            request.setCheckoutSessionId(7003L);
+
+            when(checkoutSessionRepository.findByIdForUpdate(7003L)).thenReturn(Optional.of(guestSession));
+
+            // Invalid token denied
+            assertThrows(AccessDeniedException.class,
+                    () -> checkoutService.placeGuestOrder(request, "wrong-token", "idem-guest-1"));
+
+            // Valid token succeeds
+            when(productVariantRepository.findById(1001L)).thenReturn(Optional.of(variant1));
+            when(inventoryRepository.consumeReservedStock(eq(1001L), eq(1L), any(Instant.class))).thenReturn(1);
+            var balance = mock(StockBalanceProjection.class);
+            when(balance.getInventory()).thenReturn(inventory1);
+            when(balance.getRemaining()).thenReturn(9L);
+            when(inventoryRepository.findStockBalance(1001L)).thenReturn(Optional.of(balance));
+            stubOrderSave();
+
+            CheckoutResponse res = checkoutService.placeGuestOrder(request, rawToken, "idem-guest-1");
+
+            assertTrue(res.getIsGuestOrder());
+            assertEquals(999L, res.getOrderId());
+            assertEquals(CheckoutSessionStatus.CONSUMED, guestSession.getStatus());
+            verify(orderNotificationService).enqueueGuestUpdate(any(Order.class));
+        }
+
+        @Test
+        @DisplayName("Expired checkout session is rejected before creating order")
+        void placeOrder_ExpiredSession_ThrowsBadRequest() {
+            CheckoutSession expired = CheckoutSession.builder()
+                    .id(7004L)
+                    .userId(1L)
+                    .status(CheckoutSessionStatus.ACTIVE)
+                    .expiresAt(Instant.now().minusSeconds(5))
+                    .build();
+
+            CheckoutRequest request = manualCodRequest();
+            request.setCheckoutSessionId(7004L);
+
+            when(checkoutSessionRepository.findByIdForUpdate(7004L)).thenReturn(Optional.of(expired));
+
+            assertThrows(BadRequestException.class, () -> checkoutService.placeOrder(1L, request, "idem-exp"));
+            verify(orderRepository, never()).save(any());
         }
     }
 }

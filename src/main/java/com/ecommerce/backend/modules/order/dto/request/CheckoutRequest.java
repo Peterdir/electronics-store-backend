@@ -35,6 +35,11 @@ public class CheckoutRequest {
     @Valid
     private List<CheckoutItem> directItems;
 
+    private Long checkoutSessionId;
+
+    @Size(max = 64, message = "Idempotency key is too long.")
+    private String idempotencyKey;
+
     @Email(message = "Invalid contact email.")
     @Size(max = 254, message = "Contact email is too long.")
     private String contactEmail;
