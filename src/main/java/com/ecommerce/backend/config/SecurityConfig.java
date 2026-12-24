@@ -65,6 +65,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/**").permitAll()
 
                         .requestMatchers("/api/orders/checkout").permitAll()
+                        .requestMatchers("/api/checkout-sessions/**").permitAll()
                         .requestMatchers("/api/guest-orders/**").permitAll()
 
                         .requestMatchers("/api/payments/vnpay/**").permitAll()
