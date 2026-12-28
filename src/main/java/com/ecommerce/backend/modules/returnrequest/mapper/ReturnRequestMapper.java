@@ -4,6 +4,9 @@ import com.ecommerce.backend.modules.returnrequest.dto.response.ReturnRequestRes
 import com.ecommerce.backend.modules.returnrequest.entity.ReturnRequest;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Component
 public class ReturnRequestMapper {
 
@@ -11,6 +14,10 @@ public class ReturnRequestMapper {
         if (returnRequest == null) {
             return null;
         }
+
+        List<String> imageUrls = returnRequest.getImageUrls() != null
+                ? new ArrayList<>(returnRequest.getImageUrls())
+                : List.of();
 
         return ReturnRequestResponse.builder()
                 .id(returnRequest.getId())
@@ -22,7 +29,7 @@ public class ReturnRequestMapper {
                 .adminNote(returnRequest.getAdminNote())
                 .status(returnRequest.getStatus())
                 .refundAmount(returnRequest.getRefundAmount())
-                .imageUrls(returnRequest.getImageUrls())
+                .imageUrls(imageUrls)
                 .createdAt(returnRequest.getCreatedAt())
                 .updatedAt(returnRequest.getUpdatedAt())
                 .build();

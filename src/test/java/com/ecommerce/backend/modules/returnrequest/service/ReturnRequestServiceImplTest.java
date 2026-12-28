@@ -279,6 +279,7 @@ class ReturnRequestServiceImplTest {
         void getReturnRequestsByStatus_ReturnsMappedPage() {
             Order order = orderRepository.findByIdForUpdate(10L).orElseThrow();
             OrderItem item = orderItemRepository.findById(100L).orElseThrow();
+            List<String> entityImages = new java.util.ArrayList<>(List.of("/uploads/returns/img1.png"));
             ReturnRequest entity = ReturnRequest.builder()
                     .id(500L)
                     .order(order)
@@ -286,6 +287,7 @@ class ReturnRequestServiceImplTest {
                     .quantity(1)
                     .reason("Lý do khác")
                     .status(ReturnStatus.PENDING)
+                    .imageUrls(entityImages)
                     .build();
 
             PageRequest expectedPageable = PageRequest.of(0, 10, Sort.by("createdAt").descending());
@@ -297,6 +299,9 @@ class ReturnRequestServiceImplTest {
             assertThat(page.getTotalElements()).isEqualTo(1);
             assertThat(page.getContent().get(0).getId()).isEqualTo(500L);
             assertThat(page.getContent().get(0).getStatus()).isEqualTo(ReturnStatus.PENDING);
+            assertThat(page.getContent().get(0).getImageUrls())
+                    .containsExactly("/uploads/returns/img1.png")
+                    .isNotSameAs(entityImages);
         }
 
         @Test

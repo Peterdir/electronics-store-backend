@@ -132,6 +132,7 @@ public class ReturnRequestServiceImpl implements ReturnRequestService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Page<ReturnRequestResponse> getReturnRequestsByStatus(ReturnStatus status, int page, int size) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
 
